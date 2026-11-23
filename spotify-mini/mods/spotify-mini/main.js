@@ -5,8 +5,17 @@
 // a sidebar player that is compact or expanded, and hides its own block while nothing is loaded.
 import { View, div, image, svg } from "gpui-kit";
 import { Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, h_flex, v_flex } from "gpui-base";
-import { appHome, checking, exec, props, run, settings, setShared, shared, theme, window } from "herdr";
+import { appHome, checking, exec, layout, props, run, settings, setShared, shared, theme, window } from "herdr";
 import { artUrl, clock, command, elapsed, panDue, panMs, parseState, progress, trackLink, trackUri, READ_SCRIPT } from "./logic.mjs";
+
+function findNode(node, id) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) {
+    const found = findNode(child, id);
+    if (found) return found;
+  }
+  return null;
+}
 
 const ICON = "mods/spotify-mini/icons";
 const ART_DIR = "data/spotify-mini/art";
@@ -107,10 +116,10 @@ export default class SpotifyMini extends View {
   fitBlock() {
     if (!this.block) return;
     const want = Boolean(this.now?.title);
-    if (want !== this.shown) {
-      this.shown = want;
-      run(want ? "layout.show" : "layout.hide", { id: this.block });
-    }
+    // The block as the layout has it, not as last asked: a layout reload can hide it again.
+    const node = findNode(layout(), this.block);
+    this.shown = want;
+    if (node && want === Boolean(node.hidden)) run(want ? "layout.show" : "layout.hide", { id: this.block });
     const px = this.onRail() ? HEIGHT.rail : !isExpanded() ? HEIGHT.compact : isBig() ? this.bigSide() + HEIGHT.bigExtra : HEIGHT.expanded;
     if (want && px !== this.height) {
       this.height = px;
