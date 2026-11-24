@@ -2,7 +2,7 @@
 // It never starts a long-running process: every 20 s it renews `caffeinate -di -t 25`, so when Herdr
 // quits or the button is turned off, the Mac may sleep again within half a minute.
 import { View, div, svg } from "gpui-kit";
-import { checking, exec, setShared, shared, theme, window } from "herdr";
+import { checking, exec, nextCommand, setShared, shared, theme, window } from "herdr";
 
 const ON = "keep-awake.on";
 const RENEW_MS = 20000;
@@ -16,6 +16,12 @@ export default class KeepAwake extends View {
     if (checking()) return;
     this.hold();
     cx.timer.every(RENEW_MS, () => this.hold());
+    // The palette's toggle.
+    cx.spawn(async (cx) => {
+      for (;;) {
+        if ((await nextCommand()) === "toggle") { this.toggle(); cx.notify(); }
+      }
+    });
   }
 
   // One short caffeinate while the button is on; herdr's exec stops anything past 30 s anyway.

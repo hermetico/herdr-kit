@@ -1,1 +1,21 @@
-{ "place": "none", "title": "Spotify mini" }
+{
+  "place": "none",
+  "title": "Spotify mini",
+  "palette": [
+    {
+      "title": "Spotify: play or pause",
+      "command": "spotify-mini.toggle",
+      "words": "music pause play"
+    },
+    {
+      "title": "Spotify: next track",
+      "command": "spotify-mini.next",
+      "words": "music skip"
+    },
+    {
+      "title": "Spotify: previous track",
+      "command": "spotify-mini.previous",
+      "words": "music back"
+    }
+  ]
+}

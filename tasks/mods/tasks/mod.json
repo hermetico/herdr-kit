@@ -1,1 +1,11 @@
-{ "place": "none", "title": "Tasks" }
+{
+  "place": "none",
+  "title": "Tasks",
+  "palette": [
+    {
+      "title": "Run a task",
+      "command": "tasks.run",
+      "words": "vscode launch debug tasks.json"
+    }
+  ]
+}

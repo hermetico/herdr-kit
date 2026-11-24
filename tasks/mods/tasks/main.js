@@ -6,7 +6,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { closeOverlay, exec, focused, home, openOverlay, panes, props, readTextFile, run, setShared, shared, spaces, theme, window } from "herdr";
+import { closeOverlay, exec, focused, home, nextCommand, openOverlay, panes, props, readTextFile, run, setShared, shared, spaces, theme, window } from "herdr";
 import { answersFor, argv, baseName, findArgs, fromVscode, fromWorkspace, inputsFor, items, parentOf, parseJsonc, plan, runKey, stateOf, tooBigToSearch } from "./logic.mjs";
 
 const ICON = "mods/tasks/icons";
@@ -38,9 +38,22 @@ export default class Tasks extends View {
     this.overlay = props()?.overlay ?? null;
     Object.assign(this, { at: null, root: null, sources: [], src: null, error: null, busy: false, asking: null, homes: {} });
     this.locate(cx);
-    cx.timer.every(2500, (cx) => this.locate(cx));
+    // The bar's looks rest while the window is hidden, covered or minimized.
+    cx.timer.every(2500, (cx) => { if (window()?.visible !== false) this.locate(cx); });
     // Only the bar settles new tabs: a popup's timers stop when it closes.
-    if (this.role === "bar") cx.timer.every(500, (cx) => this.settle(cx));
+    if (this.role !== "bar") return;
+    cx.timer.every(500, (cx) => this.settle(cx));
+    // The palette's Run task opens the list, as a click on Run does.
+    cx.spawn(async () => {
+      for (;;) {
+        if ((await nextCommand()) === "run" && this.src) this.openList();
+      }
+    });
+  }
+
+  openList() {
+    const list = items(this.src);
+    openOverlay({ mod: "tasks", kind: "popup", width: 340, height: listHeight(list.length, this.asks(list)), props: { role: "list" } });
   }
 
   // ---- finding the sources ----
@@ -242,7 +255,7 @@ export default class Tasks extends View {
       .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
       .when(states.length > 0, (el) => el.bg(t.raised))
       .tooltip(`${list.length} tasks and configurations in ${this.chosen()?.label ?? ""}${tip ? `: ${tip}` : ""}`)
-      .on_click(() => openOverlay({ mod: "tasks", kind: "popup", width: 340, height: listHeight(list.length, this.asks(list)), props: { role: "list" } }))
+      .on_click(() => this.openList())
       .child(svg(`${ICON}/play.svg`).size(11).flex_none().text_color(t.ansi2))
       .child(div().flex_none().child("Run"))
       .child(div().min_w(0).truncate().text_color(t.dim).child(baseName(this.src.ws)))

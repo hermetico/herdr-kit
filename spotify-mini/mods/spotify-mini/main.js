@@ -5,7 +5,7 @@
 // a sidebar player that is compact or expanded, and hides its own block while nothing is loaded.
 import { View, div, image, svg } from "gpui-kit";
 import { Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, h_flex, v_flex } from "gpui-base";
-import { appHome, checking, exec, layout, props, run, settings, setShared, shared, theme, window } from "herdr";
+import { appHome, checking, exec, nextCommand, layout, props, run, settings, setShared, shared, theme, window } from "herdr";
 import { artUrl, clock, command, elapsed, panDue, panMs, parseState, progress, trackLink, trackUri, READ_SCRIPT } from "./logic.mjs";
 
 function findNode(node, id) {
@@ -53,12 +53,22 @@ export default class SpotifyMini extends View {
     if (checking() || !supported()) return;
     if (this.mode === "player") this.sliders();
     this.read(cx);
-    // Every 3 s while Herdr is in front, every 15 s behind other windows.
+    // Every 3 s while Herdr is in front, every 15 s behind other windows, and not at all while
+    // the window is hidden, covered or minimized.
+    const away = () => window()?.visible === false;
     cx.timer.every(FRONT_MS, (cx) => {
+      if (away()) return;
       if (window()?.active || Date.now() - this.readAt >= BACK_MS) this.read(cx);
     });
     // Once a second: move the progress, and flip any scrolling name that has rested long enough.
-    if (this.mode === "player") cx.timer.every(1000, (cx) => this.tick(cx));
+    if (this.mode === "player") cx.timer.every(1000, (cx) => { if (!away()) this.tick(cx); });
+    // The palette's Play/Pause, Next and Previous.
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = await nextCommand();
+        if (c === "toggle" || c === "next" || c === "previous") this.send(c, cx);
+      }
+    });
   }
 
   sliders() {

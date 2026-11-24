@@ -1,1 +1,18 @@
-{ "place": "none", "title": "Theme switch", "overlay": { "width": 300, "height": 560 } }
+{
+  "place": "none",
+  "title": "Theme switch",
+  "overlay": {
+    "width": 300,
+    "height": 560
+  },
+  "palette": [
+    {
+      "title": "Switch theme",
+      "command": "mod.open",
+      "args": {
+        "name": "theme-switch"
+      },
+      "words": "appearance light dark colors"
+    }
+  ]
+}

@@ -1,1 +1,11 @@
-{ "place": "none", "title": "Keep awake" }
+{
+  "place": "none",
+  "title": "Keep awake",
+  "palette": [
+    {
+      "title": "Keep awake: on or off",
+      "command": "keep-awake.toggle",
+      "words": "caffeinate sleep display coffee"
+    }
+  ]
+}
