@@ -5,6 +5,7 @@ Small mods for the [Herdr](https://herdr.dev) desktop app.
 | Mod | What it does |
 |---|---|
 | [tasks](tasks/RECIPE.md) | Runs VS Code tasks and launch configurations from the status bar, `.code-workspace` files included. Asks for `${input:…}` values first and runs Docker build and run tasks. A chip per running task restarts or stops it. |
+| [pipelines](pipelines/RECIPE.md) | Bitbucket Pipelines of the repo you're in, through a command-line tool that speaks JSON: deploy to DEV, run any pipeline it allows from a form, and follow the latest runs and their logs. Every action runs in a tab, where the tool asks first. |
 | [keep-awake](keep-awake/RECIPE.md) | A cup in the status bar that keeps your Mac's display awake while it's on. |
 | [theme-switch](theme-switch/RECIPE.md) | A palette in the status bar that picks any theme, light, dark or following the system, without changing the layout. Comes with Catppuccin, Tokyo Night and Ayu in all their variants. |
 | [pane-plus](pane-plus/RECIPE.md) | Herdr's pane header with a mark on a zoomed pane, a tinted header with a dashed accent line, no zoom button on a tab's only pane, and a mark on a pane whose machine is down. |
@@ -27,11 +28,13 @@ then add a block for it to your layout's status row, as each recipe shows.
 node tasks/mods/tasks/test_logic.mjs
 node spotify-mini/mods/spotify-mini/test_logic.mjs
 node theme-switch/mods/theme-switch/test_logic.mjs
+node pipelines/mods/pipelines/test_logic.mjs
 herdr-app check tasks/mods/tasks
 herdr-app check keep-awake/mods/keep-awake
 herdr-app check spotify-mini/mods/spotify-mini
 herdr-app check theme-switch/mods/theme-switch
 herdr-app check pane-plus/mods/pane-plus
+herdr-app check pipelines/mods/pipelines
 ```
 
 ## License
