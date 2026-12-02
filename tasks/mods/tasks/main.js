@@ -7,7 +7,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { closeOverlay, exec, focused, home, nextCommand, openOverlay, panes, props, readTextFile, run, setShared, shared, spaces, theme, window } from "herdr";
-import { answersFor, argv, baseName, findArgs, fromVscode, fromWorkspace, inputsFor, items, parentOf, parseJsonc, plan, runKey, stateOf, tooBigToSearch } from "./logic.mjs";
+import { answersFor, argv, baseName, envArgs, envNamesFor, findArgs, fromVscode, fromWorkspace, inputsFor, items, parentOf, parseEnv, parseJsonc, plan, runKey, stateOf, tooBigToSearch } from "./logic.mjs";
 
 const ICON = "mods/tasks/icons";
 const RUNNING = "tasks.running"; // key -> { tab, space, name, ws }
@@ -137,7 +137,7 @@ export default class Tasks extends View {
   // Play: straight away, or first the questions for its inputs.
   play(item, cx) {
     const inputs = inputsFor(item, this.ctx());
-    if (!inputs.length) return this.start(item);
+    if (!inputs.length) return this.start(item, undefined, cx);
     const answers = answersFor(inputs, this.lastAnswers());
     const boxes = {};
     for (const i of inputs.filter((i) => i.type === "promptString")) {
@@ -159,7 +159,7 @@ export default class Tasks extends View {
     for (const [id, box] of Object.entries(a.boxes)) answers[id] = box.value();
     setShared(ANSWERS, { ...(shared(ANSWERS) ?? {}), [this.answersKey()]: { ...this.lastAnswers(), ...answers } });
     this.asking = null;
-    this.start(a.item, answers);
+    this.start(a.item, answers, cx);
     cx.notify();
   }
 
@@ -180,14 +180,25 @@ export default class Tasks extends View {
     return stateOf(pane?.title) ?? "running";
   }
 
-  start(item, answers = answersFor(inputsFor(item, this.ctx()), this.lastAnswers())) {
-    const p = plan(item, { ...this.ctx(), answers });
-    if (p.unsupported) return;
-    const key = runKey(this.at?.machine, this.src.ws, item);
-    const before = allTabs().map((t) => t.id);
-    run("tab.new", { name: item.name, folder: p.steps[0]?.cwd ?? this.src.ws, argv: argv(item.name, p.steps) });
-    const pending = (shared(PENDING) ?? []).filter((x) => x.key !== key);
-    setShared(PENDING, [...pending, { key, name: item.name, ws: this.src.ws, before, at: Date.now() }]);
+  // Reads the ${env:NAME} values the item names on its machine first, as VS Code fills them in.
+  start(item, answers = answersFor(inputsFor(item, this.ctx()), this.lastAnswers()), cx) {
+    const ctx = this.ctx();
+    const machine = this.at?.machine;
+    const names = envNamesFor(item, ctx);
+    const go = (env) => {
+      const p = plan(item, { ...ctx, answers, env });
+      if (p.unsupported) return;
+      const key = runKey(machine, ctx.ws, item);
+      const before = allTabs().map((t) => t.id);
+      run("tab.new", { name: item.name, folder: p.steps[0]?.cwd ?? ctx.ws, argv: argv(item.name, p.steps) });
+      const pending = (shared(PENDING) ?? []).filter((x) => x.key !== key);
+      setShared(PENDING, [...pending, { key, name: item.name, ws: ctx.ws, before, at: Date.now() }]);
+    };
+    if (!names.length) return go({});
+    cx.spawn(async () => {
+      const r = await exec("sh", envArgs(names), { on: machine }).catch(() => null);
+      go(parseEnv(r?.stdout));
+    });
   }
 
   stop(key) {
@@ -197,9 +208,9 @@ export default class Tasks extends View {
     setShared(RUNNING, rest);
   }
 
-  restart(key, item) {
+  restart(key, item, cx) {
     this.stop(key);
-    if (item) this.start(item);
+    if (item) this.start(item, undefined, cx);
   }
 
   // tab.new doesn't say which tab it made: the new one is the tab with that name that wasn't there before.
@@ -285,7 +296,7 @@ export default class Tasks extends View {
         .when(Boolean(state), (el) => el.id(`show-${i}`).cursor_pointer().tooltip(tip).on_click(() => this.show(key)))
         .child(item.name))
       .when(Boolean(state), (el) => el
-        .child(this.icon(`lre-${i}`, "rotate", state === "running" ? "Restart" : "Run again", t.ansi2, () => this.restart(key, item), t))
+        .child(this.icon(`lre-${i}`, "rotate", state === "running" ? "Restart" : "Run again", t.ansi2, (cx) => this.restart(key, item, cx), t))
         .child(this.icon(`lst-${i}`, "square", state === "running" ? "Stop (closes its tab)" : "Close its tab", t.ansi1, () => this.stop(key), t)))
       .when(!state && !bad, (el) => el.child(this.icon(`go-${i}`, "play", inputsFor(item, this.ctx()).length ? "Choose its inputs, then run" : "Run in a new tab", t.ansi2, (cx) => this.play(item, cx), t)));
   }

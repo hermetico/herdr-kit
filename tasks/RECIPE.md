@@ -82,7 +82,10 @@ What runs:
 - Variables: `${workspaceFolder}`, `${workspaceFolder:Name}`, `${workspaceRoot}`,
   `${workspaceFolderBasename}`, `${userHome}` of the machine the steps run on, read once per machine
   with `sh -c 'printf %s "$HOME"'`, `${pathSeparator}`, `${/}`, `${input:id}` for `pickString` and
-  `promptString` inputs, and `${env:NAME}` handed to the shell as `$NAME`.
+  `promptString` inputs, and `${env:NAME}`. As in VS Code, `${env:NAME}` is the variable's value,
+  empty when unset, wherever it appears: on each run the mod reads the values the item names on the
+  machine it runs on, with `printenv` through `exec`, and puts them in like any other value. A `$`
+  written in the file stays as written.
 
 ## Built from
 

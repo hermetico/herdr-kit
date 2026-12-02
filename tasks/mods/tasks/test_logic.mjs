@@ -1,7 +1,7 @@
 // Self-check for the tasks mod's pure helpers: node tasks/mods/tasks/test_logic.mjs
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { answersFor, argv, configSteps, inputsFor, stateOf, findArgs, fromVscode, fromWorkspace, items, parseJsonc, plan, quote, resolvePath, runKey, taskSteps, tooBigToSearch } from "./logic.mjs";
+import { answersFor, argv, configSteps, envArgs, envNamesFor, inputsFor, parseEnv, stateOf, findArgs, fromVscode, fromWorkspace, items, parseJsonc, plan, quote, resolvePath, runKey, taskSteps, tooBigToSearch } from "./logic.mjs";
 
 // JSON with comments and trailing commas; strings keep their slashes.
 assert.deepEqual(parseJsonc(`{ // a comment
@@ -42,7 +42,9 @@ const ctx = { ...ws, os: "linux", home: null };
 assert.deepEqual(taskSteps("build", ctx), { steps: [{ cwd: "/home/alex/acme", env: [], line: "make build" }] });
 const test = taskSteps("test", ctx);
 assert.equal(test.steps.length, 2);
-assert.deepEqual(test.steps[1], { cwd: "/home/alex/acme/web", env: [["MODE", "$HOME/x"]], line: `pytest '-k' 'it'\\''s'` });
+// ${env:HOME} is HOME's value on the machine the item runs on, empty when unknown or unset.
+assert.deepEqual(test.steps[1], { cwd: "/home/alex/acme/web", env: [["MODE", "/x"]], line: `pytest '-k' 'it'\\''s'` });
+assert.deepEqual(taskSteps("test", { ...ctx, env: { HOME: "/home/alex" } }).steps[1].env, [["MODE", "/home/alex/x"]]);
 assert.match(taskSteps("pick", ctx).unsupported, /\$\{input:stage\}/);
 assert.match(taskSteps("image", ctx).unsupported, /docker-build/);
 assert.deepEqual(taskSteps("lint", ctx).steps[0], { cwd: "/home/alex/acme/web", env: [], line: "npm run 'lint'" });
@@ -138,5 +140,32 @@ assert.match(plan(items(dk).find((i) => i.name === "Cmd"), dctx).unsupported, /c
 assert.deepEqual(inputsFor(items(dk).find((i) => i.name === "queue"), dctx).map((i) => [i.type, i.description, i.default]), [["promptString", "How many runs", "10"]]);
 assert.match(plan(items(dk).find((i) => i.name === "picky"), dctx).unsupported, /input:pick/);
 assert.match(configSteps({ name: "D", type: "docker", request: "launch" }, dctx).unsupported, /preLaunchTask/);
+
+// ${env:NAME} as in VS Code: the value on the machine the task runs on, empty when unset, wherever it
+// appears. A $ the user wrote stays as written.
+const ev = fromVscode("/home/alex/acme", { tasks: [
+  { label: "run-aws", type: "docker-run", dockerRun: { image: "acme:dev",
+    volumes: [{ localPath: "${env:HOME}${env:USERPROFILE}/.aws", containerPath: "/root/.aws", permissions: "ro" }],
+    env: { CONFIG: "${env:HOME}/.config", PRICE: "$5" } } },
+  { label: "copy", type: "process", command: "cp", args: ["${env:HOME}/a b", "$HOME/literal"] },
+  { label: "show", type: "shell", command: "echo ${env:HOME} '${env:HOME}' $HOME", options: { cwd: "${env:HOME}/acme" } },
+] }, null);
+const evCtx = { ...ev, os: "linux", home: "/home/alex" };
+const evItem = (name) => items(ev).find((i) => i.name === name);
+assert.deepEqual(envNamesFor(evItem("run-aws"), evCtx), ["HOME", "USERPROFILE"]);
+assert.deepEqual(envNamesFor(evItem("copy"), evCtx), ["HOME"]);
+const withHome = { ...evCtx, env: { HOME: "/home/alex", USERPROFILE: "" } };
+assert.equal(taskSteps("run-aws", withHome).steps[0].line,
+  "docker run --rm -it --volume '/home/alex/.aws:/root/.aws:ro' --env 'CONFIG=/home/alex/.config' --env 'PRICE=$5' 'acme:dev'");
+assert.equal(taskSteps("copy", withHome).steps[0].line, `'cp' '/home/alex/a b' '$HOME/literal'`);
+assert.deepEqual(taskSteps("show", withHome).steps[0], { cwd: "/home/alex/acme", env: [], line: "echo /home/alex '/home/alex' $HOME" });
+// Unset, or not read: empty, as VS Code does.
+assert.match(taskSteps("run-aws", { ...evCtx, env: {} }).steps[0].line, /--volume '\/\.aws:\/root\/\.aws:ro'/);
+// The values really read: printenv on this machine, here with a known HOME and no USERPROFILE.
+const { USERPROFILE: _up, ...noProfile } = process.env;
+const read = parseEnv(execFileSync("sh", envArgs(["HOME", "USERPROFILE"]), { env: { ...noProfile, HOME: "/home/alex" } }).toString());
+assert.deepEqual(read, { HOME: "/home/alex", USERPROFILE: "" });
+assert.equal(taskSteps("run-aws", { ...evCtx, env: read }).steps[0].line.includes("--volume '/home/alex/.aws:/root/.aws:ro'"), true);
+assert.deepEqual(parseEnv(""), {});
 
 console.log("ok");

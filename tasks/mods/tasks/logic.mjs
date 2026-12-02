@@ -120,10 +120,9 @@ const strings = (v) => (typeof v === "string" ? [v] : v && typeof v === "object"
 export const optionsOf = (input) => (Array.isArray(input?.options) ? input.options : [])
   .map((o) => (o && typeof o === "object" ? { label: String(o.label ?? o.value), value: String(o.value) } : { label: String(o), value: String(o) }));
 
-/** The inputs an item asks for, in the order its steps first use them, its dependsOn and
- *  preLaunchTask included. Each is { id, type, description, options, default }. */
-export function inputsFor(item, ctx) {
-  const ids = [];
+/** Every string an item's steps use, its dependsOn and preLaunchTask included, in order. */
+function itemStrings(item, ctx) {
+  const out = [];
   const seen = new Set();
   const visit = (task) => {
     if (!task || seen.has(task)) return;
@@ -131,9 +130,17 @@ export function inputsFor(item, ctx) {
     for (const dep of [].concat(task.dependsOn ?? [])) visit(ctx.tasks.find((t) => t?.label === (typeof dep === "string" ? dep : dep?.label ?? dep?.task)));
     if (task.preLaunchTask) visit(ctx.tasks.find((t) => t?.label === task.preLaunchTask));
     const { dependsOn: _d, preLaunchTask: _p, ...own } = task;
-    for (const str of strings(own)) for (const m of str.matchAll(/\$\{input:([^}]+)\}/g)) if (!ids.includes(m[1])) ids.push(m[1]);
+    out.push(...strings(own));
   };
   visit(item.cfg);
+  return out;
+}
+
+/** The inputs an item asks for, in the order its steps first use them, its dependsOn and
+ *  preLaunchTask included. Each is { id, type, description, options, default }. */
+export function inputsFor(item, ctx) {
+  const ids = [];
+  for (const str of itemStrings(item, ctx)) for (const m of str.matchAll(/\$\{input:([^}]+)\}/g)) if (!ids.includes(m[1])) ids.push(m[1]);
   return ids.map((id) => ctx.inputs?.[id]).filter((i) => ASKABLE.has(i?.type))
     .map((i) => ({ id: i.id, type: i.type, description: i.description ?? i.id, options: optionsOf(i), default: i.default == null ? "" : String(i.default), password: i.password === true }));
 }
@@ -149,8 +156,27 @@ export function answersFor(inputs, last = {}) {
   return out;
 }
 
-/** Replaces the variables a shell can't: ${workspaceFolder} and friends, and ${input:id} with its
- *  answer, else its default. ${env:X} becomes $X. */
+// ${env:NAME} is a value, as in VS Code: the variable's value on the machine the item runs on, empty
+// when unset. The mod reads the ones an item names just before it runs, and the resolver puts them in
+// like any other value, so quote() keeps them whole and a $ the user wrote stays literal.
+const ENV_REF = /\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g;
+
+/** The environment variables an item names with ${env:NAME}, its dependsOn and preLaunchTask included. */
+export function envNamesFor(item, ctx) {
+  const names = [];
+  for (const str of itemStrings(item, ctx)) for (const m of str.matchAll(ENV_REF)) if (!names.includes(m[1])) names.push(m[1]);
+  return names;
+}
+
+/** sh arguments that print each name's value from the environment, NAME=value, NUL-separated. */
+export const envArgs = (names) => ["-c", `for n; do printf '%s=%s\\0' "$n" "$(printenv "$n")"; done`, "_", ...names];
+
+/** envArgs' output as { NAME: value }; an unset variable has an empty value. */
+export const parseEnv = (stdout) => Object.fromEntries(String(stdout ?? "").split("\0").filter((l) => l.includes("="))
+  .map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+
+/** Replaces the variables a shell can't: ${workspaceFolder} and friends, ${input:id} with its
+ *  answer, else its default, and ${env:NAME} with ctx.env's value, else nothing. */
 export function resolver(ctx) {
   return (v) => {
     if (typeof v !== "string") return v;
@@ -161,7 +187,7 @@ export function resolver(ctx) {
       .replace(/\$\{workspaceFolderBasename\}/g, baseName(ctx.ws))
       .replace(/\$\{userHome\}/g, ctx.home ?? "${userHome}")
       .replace(/\$\{(pathSeparator|\/)\}/g, "/")
-      .replace(/\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, "$$$1");
+      .replace(ENV_REF, (_m, name) => ctx.env?.[name] ?? "");
   };
 }
 
