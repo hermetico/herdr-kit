@@ -47,32 +47,36 @@ export const lineArgs = (line) => ["-c", `${PATH_LINE}; ${line}`];
 
 // ---- `<cmd> list --json` ----------------------------------------------------------------------
 // A list with one item per file: { source, pipelines: [{ number, name, kind, variables, and from
-// newer CLIs runnable, protected, reason, allowed_by_config }] }. Each variable has `name`, and
-// `default`, `allowed_values`, `description` and `protected_values` when set.
+// newer CLIs runnable, protected, reason, allowed_by_config, deploys, environments, branch_refusal }] }.
+// Each variable has `name`, and `default`, `allowed_values`, `description` and `protected_values` when set.
 
-export const MODEL_VAR = "SERVICE_MODEL";
-
-/** The list's pipelines, whether the CLI says what it can run, and the dev pipeline's models. */
+/** The list's pipelines, and whether the CLI says what it can run. */
 export function parseList(stdout) {
   const data = JSON.parse(String(stdout ?? ""));
   const pipelines = (Array.isArray(data) ? data : [data]).flatMap((f) => (Array.isArray(f?.pipelines) ? f.pipelines : []));
   const runner = pipelines.length > 0 && pipelines.every((p) => typeof p?.runnable === "boolean");
-  const models = pipelines.filter((p) => p?.kind === "dev")
-    .flatMap((p) => (p.variables ?? []).filter((v) => v?.name === MODEL_VAR).flatMap((v) => v.allowed_values ?? []));
-  return { pipelines, runner, models: [...new Set(models.map(String))] };
+  return { pipelines, runner };
 }
 
-/** What the popup shows from a list: the Deploy to DEV row only when a pipeline of kind "dev" is
- *  there, and the Pipelines section, without the dev pipelines while that row covers them. The ones
- *  the CLI can run come first, in the file's order; the protected ones follow, folded into one row
- *  until it is clicked, so a repo with many protected pipelines still shows what can run. */
+/** Where a pipeline deploys, such as "dev", or null for a test pipeline: its steps' `deployment:`
+ *  environments, else "dev" for the CLI's DEV kind. A CLI without `deploys` is read from `kind`. */
+export function deploysTo(p) {
+  const envs = Array.isArray(p?.environments) ? p.environments.map(String) : [];
+  if (p?.deploys === false) return null;
+  if (envs.length) return envs.join(", ");
+  if (p?.deploys === true || p?.kind) return p?.kind === "package" ? "a package registry" : "dev";
+  return null;
+}
+
+/** What the popup lists: every custom pipeline, named as in the file. The ones the CLI can run come
+ *  first, in the file's order; the protected ones follow, folded into one row until it is clicked,
+ *  so a repo with many protected pipelines still shows what can run. An older CLI that doesn't say
+ *  what it can run lists none. */
 export function sections(list) {
-  const all = list?.pipelines ?? [];
-  const deploy = all.some((p) => p?.kind === "dev");
-  const shown = list?.runner ? all.filter((p) => !(deploy && p?.kind === "dev")) : [];
+  const shown = list?.runner ? list.pipelines : [];
   const runnable = shown.filter((p) => p?.runnable === true);
   const locked = shown.filter((p) => p?.runnable !== true);
-  return { deploy, pipelines: [...runnable, ...locked], runnable, locked };
+  return { pipelines: [...runnable, ...locked], runnable, locked };
 }
 
 /** The rows the Pipelines section takes: each runnable one, the "N protected" row, and the protected
@@ -101,15 +105,13 @@ const pillsHeight = (labels, width) => {
   return n ? n * SIZE.pill + (n - 1) * SIZE.pillGap : 0;
 };
 
-/** The list's height: header, the Deploy to DEV row with its model pills, the Pipelines section,
- *  the runs, error lines. Capped at 560px; past that the rows scroll. While the list for this commit
+/** The list's height: header, the branch row, the Pipelines section, the runs, error lines. Capped at 560px; past that the rows scroll. While the list for this commit
  *  or the runs aren't known yet, `known` is false and the popup opens at the cap: it can't grow once
  *  open, and closing it to reopen at the right size would move it under the pointer. */
-export function listHeight({ deploy = false, models = [], pipelines = 0, runs = 0, errors = 0, repo = true, known = true }) {
+export function listHeight({ pipelines = 0, runs = 0, errors = 0, repo = true, known = true }) {
   if (!repo) return SIZE.head + 2 * SIZE.note + SIZE.pad;
   if (!known) return SIZE.cap;
-  let h = SIZE.head + errors * SIZE.error;
-  if (deploy) h += SIZE.gap + SIZE.row + (models.length ? pillsHeight(models, 280) + 4 : 0);
+  let h = SIZE.head + errors * SIZE.error + SIZE.gap + SIZE.row;
   if (pipelines) h += SIZE.title + pipelines * SIZE.row;
   h += SIZE.title + (runs ? runs * SIZE.row : SIZE.note);
   return Math.min(SIZE.cap, h + SIZE.pad);
@@ -126,12 +128,6 @@ export function formHeight(fields, notes = 0) {
     ? fields.reduce((h, f) => h + SIZE.label + 5 + (f.options ? Math.max(SIZE.pill, pillsHeight(f.options, 312)) : SIZE.input), 0) + (fields.length - 1) * 14
     : SIZE.label;
   return Math.min(SIZE.cap, SIZE.head + 24 + body + notesHeight(notes) + SIZE.foot);
-}
-
-/** The plan view's height: header, a row per run or one line while it loads, the lines above the
- *  button, and the footer with "Start N runs". Capped at 560px; past that the runs scroll. */
-export function planHeight(runs, notes = 0) {
-  return Math.min(SIZE.cap, SIZE.head + 8 + (runs > 0 ? runs * SIZE.row : SIZE.note) + notesHeight(notes) + SIZE.foot);
 }
 
 /** The form for a pipeline: per variable, its pills or a free value, without protected values.
@@ -161,11 +157,9 @@ export function answersFor(fields, last = {}) {
 export const missing = (fields, answers) => fields.filter((f) => !String(answers?.[f.name] ?? "").trim() && f.default === null).map((f) => f.name);
 
 // ---- command lines ---------------------------------------------------------------------------
-// The popup's form and plan view are the confirmation: an explicit click on Run or "Start N runs"
-// passes --yes, so the CLI doesn't ask again, and --no-wait, so it hands the runs off and returns.
+// The popup's form is the confirmation: one click on its Run or Deploy passes --yes, so the CLI
+// doesn't ask again, and --no-wait, so it hands the run off and returns. One click, one run.
 // Nothing else ever passes --yes. log and stop run in tabs, where the CLI asks before a stop.
-
-const models = (list) => (list ?? []).map((m) => ` --model ${quote(m)}`).join("");
 
 /** `<cmd> pipeline NAME --var K=V … --yes --no-wait --json`, every value shell-quoted. */
 export function pipelineLine(cmd, name, fields, answers) {
@@ -173,16 +167,12 @@ export function pipelineLine(cmd, name, fields, answers) {
     .map(([k, v]) => ` --var ${quote(`${k}=${v}`)}`).join("");
   return `${cmd} pipeline ${quote(name)}${vars} --yes --no-wait --json`;
 }
-/** The DEV deploy's plan: what `Start N runs` would start. It starts nothing. */
-export const planLine = (cmd, picked) => `${cmd} run . --dry-run --json${models(picked)}`;
-/** The DEV deploy itself, from the plan view's button. */
-export const deployLine = (cmd, picked) => `${cmd} run . --yes --no-wait --json${models(picked)}`;
 export const logLine = (cmd, n, follow) => `${cmd} log ${Number(n)}${follow ? " --follow" : ""}`;
 export const stopLine = (cmd, n) => `${cmd} stop ${Number(n)}`;
 export const statusArgs = (cmd, limit = 8) => shArgs(cmd, `status --json --limit ${Number(limit)} --all-branches`);
 export const listArgs = (cmd) => shArgs(cmd, "list --json");
 
-// ---- what a start or a plan answers ----------------------------------------------------------
+// ---- what a start answers ----------------------------------------------------------
 // `--json` streams one compact object per line; a failure is one indented {"error": {code, message}}.
 
 /** The JSON documents in a CLI's stdout: the whole of it when it is one, else one per line. */
@@ -206,22 +196,6 @@ export function parseStart({ code, stdout, stderr }) {
   const bad = docs.filter((d) => d?.type === "result").map((d) => `${d.name}: ${d.result}`);
   const error = bad.length ? `Not started: ${bad.join(", ")}` : lastLine(stderr) || `exited with ${code}`;
   return { ok: false, started, error };
-}
-
-/** The DEV deploy's plan: { branch, runs: [{ name, pipeline, model, skip }], count } or { error }. */
-export function parsePlan({ code, stdout, stderr }) {
-  const docs = documents(stdout);
-  const failed = docs.find((d) => d?.error);
-  if (failed) return { error: String(failed.error.message ?? failed.error) };
-  const plan = docs.find((d) => d?.type === "plan");
-  if (!plan) return { error: lastLine(stderr) || `exited with ${code}` };
-  const runs = (plan.runs ?? []).map((r) => ({
-    name: String(r.name ?? r.repo ?? "run"),
-    pipeline: String(r.pipeline ?? ""),
-    model: r.variables?.[MODEL_VAR] ?? null,
-    skip: r.skip ?? null,
-  }));
-  return { branch: plan.branch ?? null, runs, count: runs.filter((r) => !r.skip).length, error: null };
 }
 
 // ---- what the click confirms: the branch and commit, read locally --------------------------
@@ -259,33 +233,35 @@ export function parseGitState(stdout) {
 const short = (sha) => String(sha ?? "").slice(0, 7);
 const commits = (n) => `${n} commit${n === 1 ? "" : "s"}`;
 
-/** The line above the start button, and the warnings to show with it. Bitbucket builds what origin
- *  has for the branch, and --yes skips the CLI's own question, so the differences are said here. */
-export function confirmation(state) {
-  if (!state?.branch) return { text: "No branch checked out", warnings: ["Check out a pushed branch: a detached HEAD can't run."] };
+/** The line above the form's button, its warnings, and what blocks it. Bitbucket builds what origin
+ *  has for the branch, so the line names that commit; --yes skips the CLI's own question, so the
+ *  differences are said here. Only a branch origin doesn't have blocks: there is nothing to build.
+ *  `env` is where the pipeline deploys, or null for a test pipeline. */
+export function confirmation(state, env = null) {
+  const says = (branch, sha) => (env ? `Deploys to ${env} from ${branch} at ${short(sha)}` : `Runs on ${branch} at ${short(sha)}`);
+  if (!state?.branch) return { text: "No branch checked out", warnings: [], block: "Check out a pushed branch: a detached HEAD can't run." };
   if (!state.origin) {
-    return { text: `Runs on ${state.branch} at ${short(state.head)}`, warnings: [`${state.branch} isn't pushed: Bitbucket only runs what origin has.`] };
+    return { text: says(state.branch, state.head), warnings: [], block: `${state.branch} isn't on origin: push it first.` };
   }
   const warnings = [];
-  if (state.dirty) warnings.push("Uncommitted changes here aren't part of the run.");
-  if (state.ahead && state.behind) warnings.push(`This checkout and origin differ: ${commits(state.ahead)} ahead, ${commits(state.behind)} behind. The run builds origin's.`);
-  else if (state.ahead) warnings.push(`${commits(state.ahead)} ahead of origin, not pushed: the run won't include ${state.ahead === 1 ? "it" : "them"}.`);
-  else if (state.behind) warnings.push(`${commits(state.behind)} behind origin: the run builds origin's newer commit.`);
-  return { text: `Runs on ${state.branch} at ${short(state.origin)}`, warnings };
+  // Short enough for one line of the form; the line's tooltip repeats it.
+  if (state.dirty) warnings.push("Uncommitted changes aren't in the run.");
+  if (state.ahead && state.behind) warnings.push(`Diverged: ${state.ahead} ahead, ${state.behind} behind origin. Runs origin's.`);
+  else if (state.ahead) warnings.push(`${commits(state.ahead)} ahead of origin, not in the run.`);
+  else if (state.behind) warnings.push(`${commits(state.behind)} behind origin: runs origin's newer one.`);
+  return { text: says(state.branch, state.origin), warnings, block: null };
 }
 
 // ---- the start buttons ------------------------------------------------------------------------
 
-/** The form's Run: "Starting…" and disabled while a start is under way, so a double click can't
- *  start two; disabled while a value is missing. */
-export const runButton = ({ busy, lacking }) => ({ label: busy ? "Starting…" : "Run", enabled: !busy && !(lacking?.length) });
+/** The form's button: Deploy for a pipeline that deploys, else Run. "Starting…" and disabled while a
+ *  start is under way, so a double click can't start two; disabled while a value is missing or
+ *  something blocks the run. */
+/** What blocks a deploy on this branch, said short: the CLI's own message is in `branch_refusal`. */
+export const branchBlock = (refusal, branch) => (refusal ? `Deploys only from dev and Jira-key branches, not ${branch ?? "this one"}.` : null);
 
-/** The plan view's button: "Start N runs", disabled at 0, while the plan loads, or while starting. */
-export function startButton({ busy, loading, count }) {
-  if (busy) return { label: "Starting…", enabled: false };
-  const n = Number(count ?? 0);
-  return { label: `Start ${n} run${n === 1 ? "" : "s"}`, enabled: !loading && n > 0 };
-}
+export const runButton = ({ busy, lacking, deploys = false, blocked = null }) =>
+  ({ label: busy ? "Starting…" : deploys ? "Deploy" : "Run", enabled: !busy && !(lacking?.length) && !blocked });
 
 // ---- `<cmd> status --json` -------------------------------------------------------------------
 // { repo, branch, runs: [{ build_number, state, result, status, pipeline, branch, created_on, url, … }] }

@@ -6,23 +6,29 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  answersFor, ago, argv, chipTip, commandOf, confirmation, deployLine, describeRun, documents, fieldsOf, formHeight, gitStateArgs, latestOn,
-  lineArgs, listArgs, listHeight, listIsCurrent, locateArgs, logLine, missing, parseGitState, parseList, parseLocate, parsePlan, parseStart,
-  parseStatus, pillLines, pipelineLine, pipelineRows, planHeight, planLine, quote, runButton, runState, sections, shouldPoll, startButton, stateOf, statusArgs,
+  answersFor, ago, argv, branchBlock, chipTip, commandOf, confirmation, deploysTo, describeRun, documents, fieldsOf, formHeight, gitStateArgs, latestOn,
+  lineArgs, listArgs, listHeight, listIsCurrent, locateArgs, logLine, missing, parseGitState, parseList, parseLocate, parseStart,
+  parseStatus, pillLines, pipelineLine, pipelineRows, quote, runButton, runState, sections, shouldPoll, stateOf, statusArgs,
   stopLine, tabKey,
 } from "./logic.mjs";
 
-// The shape `<cmd> list --json` prints, with the fields that say what `pipeline` can run.
+// The shape `<cmd> list --json` prints, with the fields that say what `pipeline` can run and what
+// deploys where. The DEV deployment has the shape of a real one: four variables, each with values.
 const LIST = JSON.stringify([{
   source: "shop: origin/dev:bitbucket-pipelines.yml",
   pipelines: [
-    { number: 1, name: "deploy-dev", kind: "dev", runnable: true, protected: false, reason: null, allowed_by_config: false,
+    { number: 1, name: "1.1-deploy-dev", kind: "dev", runnable: true, protected: false, reason: null, allowed_by_config: false,
+      deploys: true, environments: ["dev"], branch_refusal: null,
       variables: [
-        { name: "SERVICE_MODEL", protected_values: [], default: "alpha", allowed_values: ["alpha", "beta"] },
-        { name: "REGION", protected_values: [], default: "eu", allowed_values: ["eu", "us"] },
+        { name: "LOCATION", protected_values: [], default: "cloud", allowed_values: ["cloud", "prem"] },
+        { name: "VERSION", protected_values: [], default: "v1", allowed_values: ["v1", "v2"] },
+        { name: "MODEL", protected_values: [], default: "alpha", allowed_values: ["alpha", "beta", "gamma"] },
+        { name: "ENCRYPTION", protected_values: [], default: "off", allowed_values: ["off", "on"] },
       ] },
-    { number: 2, name: "deploy-stg", kind: null, runnable: false, protected: true, reason: "its name says stg", allowed_by_config: false, variables: [] },
+    { number: 2, name: "deploy-stg", kind: null, runnable: false, protected: true, reason: "its name says stg", allowed_by_config: false,
+      deploys: true, environments: ["stg"], branch_refusal: null, variables: [] },
     { number: 3, name: "Run Tests", kind: null, runnable: true, protected: false, reason: null, allowed_by_config: false,
+      deploys: false, environments: [], branch_refusal: null,
       variables: [
         { name: "ENV", protected_values: ["stg", "prod"], default: "prod", allowed_values: ["dev", "stg", "prod", "qa"] },
         { name: "VERSION", protected_values: [], default: "1.10" },
@@ -33,34 +39,39 @@ const LIST = JSON.stringify([{
 
 const list = parseList(LIST);
 assert.equal(list.runner, true);
-assert.deepEqual(list.pipelines.map((p) => p.name), ["deploy-dev", "deploy-stg", "Run Tests"]);
-assert.deepEqual(list.models, ["alpha", "beta"]);
+assert.deepEqual(list.pipelines.map((p) => p.name), ["1.1-deploy-dev", "deploy-stg", "Run Tests"]);
 
-// An older CLI without the runner fields: no pipeline list, the models still come through.
-const old = parseList(JSON.stringify([{ source: "x", pipelines: [{ number: 1, name: "deploy-dev", kind: "dev", variables: [{ name: "SERVICE_MODEL", default: "a", allowed_values: ["a", "b"] }] }] }]));
+// An older CLI without the runner fields: no pipelines to run from the popup.
+const old = parseList(JSON.stringify([{ source: "x", pipelines: [{ number: 1, name: "deploy-dev", kind: "dev", variables: [] }] }]));
 assert.equal(old.runner, false);
-assert.deepEqual(old.models, ["a", "b"]);
 assert.throws(() => parseList("not json"));
 
-// The Deploy to DEV row only with a dev pipeline; the dev pipelines then stay out of the Pipelines list.
-assert.deepEqual(sections(list).deploy, true);
+// Where a pipeline deploys, for its hint and its Deploy button; null for a test pipeline.
+assert.deepEqual(list.pipelines.map(deploysTo), ["dev", "stg", null]);
+assert.equal(deploysTo({ deploys: true, environments: ["dev", "dev-eu"] }), "dev, dev-eu");
+assert.equal(deploysTo({ kind: "dev" }), "dev"); // a CLI without `deploys`: read from kind
+assert.equal(deploysTo({ kind: "package", deploys: true, environments: [] }), "a package registry");
+assert.equal(deploysTo({ kind: null }), null);
+assert.equal(deploysTo({ kind: "dev", deploys: false }), null);
+
+// Every pipeline is listed, the DEV deployment too, named as in the file.
 // What can run comes first; the protected ones follow, folded into one row.
-assert.deepEqual(sections(list).pipelines.map((p) => p.name), ["Run Tests", "deploy-stg"]);
-assert.deepEqual(sections(list).runnable.map((p) => p.name), ["Run Tests"]);
+assert.deepEqual(sections(list).pipelines.map((p) => p.name), ["1.1-deploy-dev", "Run Tests", "deploy-stg"]);
+assert.deepEqual(sections(list).runnable.map((p) => p.name), ["1.1-deploy-dev", "Run Tests"]);
 assert.deepEqual(sections(list).locked.map((p) => p.name), ["deploy-stg"]);
 const testsOnly = parseList(JSON.stringify([{ source: "x", pipelines: [{ number: 1, name: "Run Tests", kind: null, runnable: true, protected: false, reason: null, allowed_by_config: false, variables: [] }] }]));
-assert.deepEqual(sections(testsOnly), { deploy: false, pipelines: testsOnly.pipelines, runnable: testsOnly.pipelines, locked: [] });
-assert.deepEqual(sections(old), { deploy: true, pipelines: [], runnable: [], locked: [] }); // an older CLI: the row, no Pipelines section
-assert.deepEqual(sections(null), { deploy: false, pipelines: [], runnable: [], locked: [] }); // not listed yet
+assert.deepEqual(sections(testsOnly), { pipelines: testsOnly.pipelines, runnable: testsOnly.pipelines, locked: [] });
+assert.deepEqual(sections(old), { pipelines: [], runnable: [], locked: [] }); // an older CLI: no Pipelines section
+assert.deepEqual(sections(null), { pipelines: [], runnable: [], locked: [] }); // not listed yet
 // A repo with many protected pipelines: the runnable ones in the file's order, then the rest.
 const pipe = (name, runnable, kind = null) => ({ number: 0, name, kind, runnable, protected: !runnable, reason: runnable ? null : "protected", allowed_by_config: false, variables: [] });
 const many = parseList(JSON.stringify([{ source: "x", pipelines: [
   pipe("deploy-dev", true, "dev"), pipe("deploy-stg", false), pipe("gamma", true), pipe("deploy-prod", false), pipe("alpha", true), pipe("beta-stg", false),
 ] }]));
 const mv = sections(many);
-assert.deepEqual(mv.pipelines.map((p) => p.name), ["gamma", "alpha", "deploy-stg", "deploy-prod", "beta-stg"]);
-assert.equal(pipelineRows(mv), 3); // gamma, alpha and "3 protected"
-assert.equal(pipelineRows(mv, true), 6);
+assert.deepEqual(mv.pipelines.map((p) => p.name), ["deploy-dev", "gamma", "alpha", "deploy-stg", "deploy-prod", "beta-stg"]);
+assert.equal(pipelineRows(mv), 4); // deploy-dev, gamma, alpha and "3 protected"
+assert.equal(pipelineRows(mv, true), 7);
 assert.equal(pipelineRows(sections(testsOnly), true), 1); // nothing protected: no folded row
 assert.equal(pipelineRows(sections(null)), 0);
 
@@ -71,12 +82,12 @@ assert.equal(listIsCurrent({ head: "abc", error: "list: failed" }, "abc"), false
 assert.equal(listIsCurrent(null, "abc"), false);
 assert.equal(listIsCurrent({ head: null }, null), false); // a repo without commits: no cache
 
-// Heights from content: header 40, rows and section titles 28, 8 below; capped at 560.
-// One pipeline and eight runs, no Deploy row: 40 + 28 + 28 + 28 + 8 * 28 + 8.
-assert.equal(listHeight({ pipelines: 1, runs: 8 }), 356);
-assert.equal(listHeight({ deploy: true, models: ["alpha", "beta", "gamma"], pipelines: 3, runs: 4 }), 40 + 6 + 28 + 26 + 28 + 84 + 28 + 112 + 8);
-assert.equal(listHeight({ runs: 0 }), 40 + 28 + 22 + 8); // "No runs yet." under its title
-assert.equal(listHeight({ errors: 2, runs: 1 }), 40 + 52 + 28 + 28 + 8);
+// Heights from content: header 40, the branch row 6 + 28, rows and section titles 28, 8 below; capped at 560.
+// One pipeline and eight runs: 40 + 34 + 28 + 28 + 28 + 8 * 28 + 8.
+assert.equal(listHeight({ pipelines: 1, runs: 8 }), 390);
+assert.equal(listHeight({ pipelines: 3, runs: 4 }), 40 + 34 + 28 + 84 + 28 + 112 + 8);
+assert.equal(listHeight({ runs: 0 }), 40 + 34 + 28 + 22 + 8); // "No runs yet." under its title
+assert.equal(listHeight({ errors: 2, runs: 1 }), 40 + 52 + 34 + 28 + 28 + 8);
 assert.equal(listHeight({ pipelines: 20, runs: 8 }), 560);
 assert.equal(listHeight({ repo: false }), 40 + 44 + 8);
 // Before the runs and this commit's list are kept, the popup opens at the cap: it can't grow later.
@@ -93,10 +104,6 @@ assert.equal(formHeight([{ name: "ENV", options: ["dev", "qa"] }, { name: "NOTE"
 assert.equal(formHeight(Array(20).fill({ name: "X", options: null })), 560);
 // The commit line and its warnings sit above Run: 8 above them, 18 a line.
 assert.equal(formHeight([], 2), 40 + 24 + 19 + 8 + 36 + 48);
-// The plan view: a row per run, one line while it loads, the notes, the footer.
-assert.equal(planHeight(2, 1), 40 + 8 + 56 + 8 + 18 + 48);
-assert.equal(planHeight(0, 0), 40 + 8 + 22 + 48);
-assert.equal(planHeight(30, 3), 560);
 
 // The form leaves protected values out, and drops a protected default so it must be picked.
 const fields = fieldsOf(list.pipelines[2]);
@@ -117,15 +124,10 @@ assert.deepEqual(missing(fields, { ENV: "qa", VERSION: "", NOTE: " x " }), []); 
 const cmd = commandOf(undefined);
 assert.equal(cmd, "deploy");
 assert.equal(commandOf("  bbp "), "bbp");
-// The form's Run and the plan's Start pass --yes --no-wait --json: the click is the confirmation.
+// The form's Run or Deploy passes --yes --no-wait --json: the click is the confirmation, one run.
 assert.equal(pipelineLine(cmd, "Run Tests", fields, { ENV: "qa", VERSION: "1.10", NOTE: "it's $HOME; echo x" }),
   `deploy pipeline 'Run Tests' --var 'ENV=qa' --var 'VERSION=1.10' --var 'NOTE=it'\\''s $HOME; echo x' --yes --no-wait --json`);
 assert.equal(pipelineLine(cmd, "lint", [], {}), "deploy pipeline 'lint' --yes --no-wait --json");
-// The plan starts nothing: a dry run, never --yes.
-assert.equal(planLine("bbp", []), "bbp run . --dry-run --json");
-assert.equal(planLine("bbp", ["alpha", "beta"]), "bbp run . --dry-run --json --model 'alpha' --model 'beta'");
-assert.ok(!/--yes/.test(planLine("bbp", ["a"])));
-assert.equal(deployLine("bbp", ["alpha"]), "bbp run . --yes --no-wait --json --model 'alpha'");
 assert.equal(logLine(cmd, 42, true), "deploy log 42 --follow");
 assert.equal(logLine(cmd, "42; echo x", false), "deploy log NaN"); // a build number is only ever a number
 // stop and log keep their tabs, where the CLI asks before a stop: never --yes.
@@ -153,48 +155,42 @@ const notStarted = [
 assert.equal(parseStart({ code: 1, stdout: notStarted, stderr: "" }).error, "Not started: shop: ERROR");
 assert.equal(parseStart({ code: 127, stdout: "", stderr: "sh: deploy: not found\n" }).error, "sh: deploy: not found");
 
-// The DEV deploy's plan from `run . --dry-run --json`: each run, and how many would start.
-const planOut = [
-  JSON.stringify({ type: "plan", branch: "dev", runs: [
-    { stage: 1, repo: "acme/shop", name: "shop [alpha]", pipeline: "deploy-dev", variables: { REGION: "eu", SERVICE_MODEL: "alpha" }, skip: null },
-    { stage: 1, repo: "acme/shop", name: "shop [beta]", pipeline: "deploy-dev", variables: { SERVICE_MODEL: "beta" }, skip: "deployed #42" },
-  ] }),
-  JSON.stringify({ type: "summary", ok: true, deployed: false }),
-].join("\n");
-assert.deepEqual(parsePlan({ code: 0, stdout: planOut, stderr: "" }), {
-  branch: "dev",
-  runs: [
-    { name: "shop [alpha]", pipeline: "deploy-dev", model: "alpha", skip: null },
-    { name: "shop [beta]", pipeline: "deploy-dev", model: "beta", skip: "deployed #42" },
-  ],
-  count: 1,
-  error: null,
-});
-assert.deepEqual(parsePlan({ code: 2, stdout: JSON.stringify({ error: { code: "usage", message: "Refusing branch 'main'" } }, null, 2), stderr: "" }), { error: "Refusing branch 'main'" });
-assert.deepEqual(parsePlan({ code: 4, stdout: "", stderr: "fetch failed\n" }), { error: "fetch failed" });
-
-// The buttons: busy says Starting… and can't be clicked twice; Start 0 runs can't be clicked.
+// The button: Run for a test pipeline, Deploy for one that deploys; busy says Starting… and can't be
+// clicked twice; a missing value or a block disables it.
 assert.deepEqual(runButton({ busy: false, lacking: [] }), { label: "Run", enabled: true });
 assert.deepEqual(runButton({ busy: false, lacking: ["ENV"] }), { label: "Run", enabled: false });
 assert.deepEqual(runButton({ busy: true, lacking: [] }), { label: "Starting…", enabled: false });
-assert.deepEqual(startButton({ busy: false, loading: false, count: 2 }), { label: "Start 2 runs", enabled: true });
-assert.deepEqual(startButton({ busy: false, loading: false, count: 1 }), { label: "Start 1 run", enabled: true });
-assert.deepEqual(startButton({ busy: false, loading: false, count: 0 }), { label: "Start 0 runs", enabled: false });
-assert.deepEqual(startButton({ busy: false, loading: true, count: 3 }), { label: "Start 3 runs", enabled: false });
-assert.deepEqual(startButton({ busy: true, loading: false, count: 3 }), { label: "Starting…", enabled: false });
+assert.deepEqual(runButton({ busy: false, lacking: [], deploys: true }), { label: "Deploy", enabled: true });
+assert.deepEqual(runButton({ busy: true, lacking: [], deploys: true }), { label: "Starting…", enabled: false });
+assert.deepEqual(runButton({ busy: false, lacking: [], deploys: true, blocked: "Refusing branch 'main'" }), { label: "Deploy", enabled: false });
+// The DEV deployment's form: every variable with the file's default picked, and the Deploy line.
+const devFields = fieldsOf(list.pipelines[0]);
+assert.deepEqual(devFields.map((f) => [f.name, f.default]), [["LOCATION", "cloud"], ["VERSION", "v1"], ["MODEL", "alpha"], ["ENCRYPTION", "off"]]);
+assert.equal(pipelineLine(cmd, "1.1-deploy-dev", devFields, { ...answersFor(devFields), VERSION: "v2", MODEL: "gamma" }),
+  "deploy pipeline '1.1-deploy-dev' --var 'LOCATION=cloud' --var 'VERSION=v2' --var 'MODEL=gamma' --var 'ENCRYPTION=off' --yes --no-wait --json");
 
 // What the click confirms, from fixture git states.
 const A = "a".repeat(40), B = "b".repeat(40);
-assert.deepEqual(confirmation({ branch: "dev", head: A, origin: A, ahead: 0, behind: 0, dirty: false }), { text: "Runs on dev at aaaaaaa", warnings: [] });
-assert.deepEqual(confirmation({ branch: "dev", head: A, origin: A, ahead: 0, behind: 0, dirty: true }).warnings, ["Uncommitted changes here aren't part of the run."]);
+assert.deepEqual(confirmation({ branch: "dev", head: A, origin: A, ahead: 0, behind: 0, dirty: false }), { text: "Runs on dev at aaaaaaa", warnings: [], block: null });
+// A pipeline that deploys names its environment, the branch and the pushed commit Bitbucket builds.
+assert.deepEqual(confirmation({ branch: "AB-1-x", head: A, origin: B, ahead: 1, behind: 0, dirty: false }, "dev"),
+  { text: "Deploys to dev from AB-1-x at bbbbbbb", warnings: ["1 commit ahead of origin, not in the run."], block: null });
+assert.deepEqual(confirmation({ branch: "dev", head: A, origin: A, ahead: 0, behind: 0, dirty: true }).warnings, ["Uncommitted changes aren't in the run."]);
 assert.deepEqual(confirmation({ branch: "dev", head: A, origin: B, ahead: 2, behind: 0, dirty: false }),
-  { text: "Runs on dev at bbbbbbb", warnings: ["2 commits ahead of origin, not pushed: the run won't include them."] });
-assert.deepEqual(confirmation({ branch: "dev", head: A, origin: B, ahead: 1, behind: 0, dirty: false }).warnings, ["1 commit ahead of origin, not pushed: the run won't include it."]);
-assert.deepEqual(confirmation({ branch: "dev", head: A, origin: B, ahead: 0, behind: 1, dirty: false }).warnings, ["1 commit behind origin: the run builds origin's newer commit."]);
-assert.match(confirmation({ branch: "dev", head: A, origin: B, ahead: 1, behind: 3, dirty: false }).warnings[0], /1 commit ahead, 3 commits behind/);
+  { text: "Runs on dev at bbbbbbb", warnings: ["2 commits ahead of origin, not in the run."], block: null });
+assert.deepEqual(confirmation({ branch: "dev", head: A, origin: B, ahead: 0, behind: 1, dirty: false }).warnings, ["1 commit behind origin: runs origin's newer one."]);
+assert.deepEqual(confirmation({ branch: "dev", head: A, origin: B, ahead: 1, behind: 3, dirty: false }).warnings, ["Diverged: 1 ahead, 3 behind origin. Runs origin's."]);
+// Every warning fits one line of the form, about 50 characters at 11.5px in 312px.
+for (const w of confirmation({ branch: "dev", head: A, origin: B, ahead: 12, behind: 30, dirty: true }).warnings) assert.ok(w.length <= 52, w);
+// The CLI's branch rule, said short; nothing for a branch it allows.
+assert.equal(branchBlock("Refusing branch 'main': only dev and feature branches (e.g. PROJ-123-...) can be deployed.", "main"),
+  "Deploys only from dev and Jira-key branches, not main.");
+assert.equal(branchBlock(null, "main"), null);
+// Only a branch origin doesn't have blocks: there is nothing to build.
 assert.deepEqual(confirmation({ branch: "AB-1-x", head: A, origin: null, ahead: 0, behind: 0, dirty: false }),
-  { text: "Runs on AB-1-x at aaaaaaa", warnings: ["AB-1-x isn't pushed: Bitbucket only runs what origin has."] });
+  { text: "Runs on AB-1-x at aaaaaaa", warnings: [], block: "AB-1-x isn't on origin: push it first." });
 assert.equal(confirmation({ branch: null }).text, "No branch checked out");
+assert.match(confirmation({ branch: null }).block, /detached HEAD/);
 
 // `<cmd> status --json`: the newest run on the branch marks the chip.
 const STATUS = JSON.stringify({
@@ -290,7 +286,7 @@ commit("a");
 g("push", "-q", "origin", "dev");
 const pushed = g("rev-parse", "HEAD");
 assert.deepEqual(state(), { branch: "dev", head: pushed, origin: pushed, ahead: 0, behind: 0, dirty: false });
-assert.deepEqual(confirmation(state()), { text: `Runs on dev at ${pushed.slice(0, 7)}`, warnings: [] });
+assert.deepEqual(confirmation(state()), { text: `Runs on dev at ${pushed.slice(0, 7)}`, warnings: [], block: null });
 writeFileSync(join(work, "a"), "changed");
 assert.equal(state().dirty, true);
 g("checkout", "-q", "--", "a");
@@ -301,6 +297,6 @@ g("reset", "-q", "--hard", "HEAD~1");
 assert.deepEqual([state().ahead, state().behind], [0, 1]);
 g("checkout", "-q", "-b", "AB-2-new");
 assert.equal(state().origin, null);
-assert.match(confirmation(state()).warnings[0], /AB-2-new isn't pushed/);
+assert.match(confirmation(state(), "dev").block, /AB-2-new isn't on origin/);
 
 console.log("ok");

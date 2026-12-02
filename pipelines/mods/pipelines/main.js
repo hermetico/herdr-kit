@@ -1,27 +1,27 @@
 // Pipelines: Bitbucket Pipelines of the focused repo, through a CLI that speaks JSON, from the status bar.
 // In a status-bar block it shows a chip marked with the latest run on the current branch.
-// Opened with { role: "list" } it is the popup: deploy to DEV, any pipeline the CLI can run, the latest runs.
-// The form and the plan view are the confirmation: only a click on their Run or "Start N runs" starts
-// anything, with --yes --no-wait --json, and the popup shows what started. A run's log and a stop open
-// a tab of their own, where the CLI asks before it stops a run. Nothing starts or stops on its own.
+// Opened with { role: "list" } it is the popup, like Bitbucket's "Run pipeline" dialog: the branch, the
+// custom pipelines with the ones that deploy marked, then a pipeline's form with every variable. The
+// form is the confirmation: only a click on its Run or Deploy starts one run, with --yes --no-wait
+// --json. A run's log and a stop open a tab of their own, where the CLI asks before it stops a run.
+// Nothing starts or stops on its own.
 // The tab bookkeeping, `where()` and the questions view are adapted from tasks/mods/tasks/main.js.
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { checking, closeOverlay, exec, focused, nextCommand, openOverlay, panes, props, run, setShared, shared, spaces, theme, window } from "herdr";
 import {
-  answersFor, ago, argv, baseName, chipTip, commandOf, confirmation, deployLine, describeRun, fieldsOf, formHeight, gitStateArgs, latestOn,
+  answersFor, ago, argv, baseName, branchBlock, chipTip, commandOf, confirmation, deploysTo, describeRun, fieldsOf, formHeight, gitStateArgs, latestOn,
   lineArgs, listArgs, listHeight, listIsCurrent, locateArgs, logLine, missing, notesHeight, parseGitState, parseList, parseLocate,
-  parsePlan, parseStart, parseStatus, pipelineLine, pipelineRows, planHeight, planLine, repoKey, runButton, runState, sections, shouldPoll, SIZE,
-  startButton, stateOf, statusArgs, stopLine, tabKey,
+  parseStart, parseStatus, pipelineLine, pipelineRows, repoKey, runButton, runState, sections, shouldPoll, SIZE,
+  stateOf, statusArgs, stopLine, tabKey,
 } from "./logic.mjs";
 
 const ICON = "mods/pipelines/icons";
 const RUNNING = "pipelines.running"; // tab key -> { tab, space, name }
 const PENDING = "pipelines.pending"; // [{ key, name, before: [tab ids], at }]
 const STATUS = "pipelines.status"; // machine|repo -> { branch, runs, at, error }
-const LIST = "pipelines.list"; // machine|repo -> { pipelines, runner, models, head, at, error }: kept per HEAD commit
-const MODELS = "pipelines.models"; // machine|repo -> [SERVICE_MODEL values picked]; none picked: all
+const LIST = "pipelines.list"; // machine|repo -> { pipelines, runner, head, at, error }: kept per HEAD commit
 const ANSWERS = "pipelines.answers"; // machine|repo|pipeline -> { variable: the value given last }
 const POLL_MS = 30000;
 const RUNS = 8;
@@ -49,15 +49,13 @@ export default class Pipelines extends View {
     this.overlay = props()?.overlay ?? null;
     // The block's `command` prop names the CLI; the bar hands it to the popup.
     this.cmd = commandOf(props()?.command);
-    this.section = props()?.section ?? null;
-    // `ask: NAME` opens that pipeline's form once the list is there, as a click on it would, and
-    // `plan: true` the DEV deploy's plan. A popup opens at a fixed height, so each view gets a popup
-    // of its own size: `height` is the one this popup was opened with, and its root keeps it.
+    // `ask: NAME` opens that pipeline's form once the list is there, as a click on it would. A popup
+    // opens at a fixed height, so the form gets a popup of its own size: `height` is the one this
+    // popup was opened with, and its root keeps it.
     this.askFor = typeof props()?.ask === "string" ? props().ask : null;
-    this.wantPlan = props()?.plan === true;
     this.opened = typeof props()?.height === "number" ? props().height : null;
-    this.given = { git: props()?.git ?? null, picked: Array.isArray(props()?.picked) ? props().picked : null };
-    Object.assign(this, { at: null, repo: null, branch: null, head: null, busy: false, fetching: false, asking: null, planning: null, unfolded: false });
+    this.given = { git: props()?.git ?? null };
+    Object.assign(this, { at: null, repo: null, branch: null, head: null, busy: false, fetching: false, asking: null, unfolded: false });
     if (checking()) return; // `herdr-app check` renders the empty chip without running the CLI
     this.locate(cx);
     // Looks rest while the window is hidden, covered or minimized.
@@ -70,9 +68,8 @@ export default class Pipelines extends View {
       for (;;) {
         const c = await nextCommand();
         if (!this.repo) continue;
-        if (c === "open") this.openPopup();
-        else if (c === "deploy") this.openPopup(null, { plan: true, picked: this.picked() }, planHeight(Math.max(1, this.picked().length || this.models().length), 1));
-        else if (c === "run") this.openPopup("pipelines");
+        // "deploy" and "run" are older palette names for the same popup.
+        if (c === "open" || c === "deploy" || c === "run") this.openPopup();
         else if (c === "log") this.latestLog();
         cx.notify();
       }
@@ -84,8 +81,8 @@ export default class Pipelines extends View {
   listed() { return (shared(LIST) ?? {})[this.key()] ?? null; }
 
   // Opens a popup for a view at that view's height, and closes this one when it is a popup itself.
-  openPopup(section = null, extra = {}, height = this.listHeightNow()) {
-    openOverlay({ mod: "pipelines", kind: "popup", width: WIDTH, height, props: { role: "list", command: this.cmd, section, height, ...extra } });
+  openPopup(extra = {}, height = this.listHeightNow()) {
+    openOverlay({ mod: "pipelines", kind: "popup", width: WIDTH, height, props: { role: "list", command: this.cmd, height, ...extra } });
     if (this.overlay) closeOverlay(this.overlay);
   }
 
@@ -97,8 +94,6 @@ export default class Pipelines extends View {
     return listHeight({
       repo: Boolean(this.repo),
       known: Boolean(s && l && l.head === this.head),
-      deploy: v.deploy,
-      models: v.deploy ? l?.models ?? [] : [],
       pipelines: pipelineRows(v, this.unfolded),
       runs: s?.runs?.length ?? 0,
       errors: [s?.error, l?.error].filter(Boolean).length,
@@ -110,7 +105,6 @@ export default class Pipelines extends View {
   height() {
     if (this.opened) return this.opened;
     if (this.asking) return formHeight(this.asking.fields, this.noteCount(this.asking));
-    if (this.planning) return planHeight(this.planning.plan?.runs?.length ?? 0, this.noteCount(this.planning));
     return this.listHeightNow();
   }
 
@@ -158,7 +152,7 @@ export default class Pipelines extends View {
             .catch((e) => keep(STATUS, { ...(this.status() ?? { runs: [] }), error: `status: ${firstLine(e)}` })),
           listToo && this.cli(listArgs(this.cmd))
             .then((r) => keep(LIST, { ...parseList(r.stdout), head, error: null }))
-            .catch((e) => keep(LIST, { pipelines: [], runner: false, models: [], head, error: `list: ${firstLine(e)}` })),
+            .catch((e) => keep(LIST, { pipelines: [], runner: false, head, error: `list: ${firstLine(e)}` })),
         ]);
       } finally {
         this.fetching = false;
@@ -170,10 +164,6 @@ export default class Pipelines extends View {
 
   // The form `ask` named, once: only for a pipeline the list says can run. It opens the form, nothing more.
   maybeAsk(cx) {
-    if (this.wantPlan && this.role === "list" && this.repo) {
-      this.wantPlan = false;
-      this.plan(cx);
-    }
     if (!this.askFor || this.role !== "list") return;
     const p = sections(this.listed()).pipelines.find((x) => x.name === this.askFor);
     if (!p) return;
@@ -266,12 +256,6 @@ export default class Pipelines extends View {
   // ---- actions ----
 
   repoName() { return baseName(this.repo); }
-  models() { return sections(this.listed()).deploy ? this.listed()?.models ?? [] : []; }
-  picked() { return ((shared(MODELS) ?? {})[this.key()] ?? []).filter((m) => this.models().includes(m)); }
-  toggle(model) {
-    const now = this.picked();
-    setShared(MODELS, { ...(shared(MODELS) ?? {}), [this.key()]: now.includes(model) ? now.filter((m) => m !== model) : [...now, model] });
-  }
 
   log(r) {
     const n = r.build_number;
@@ -285,23 +269,27 @@ export default class Pipelines extends View {
     if (r) this.log(r);
   }
 
-  // ---- starting: the form and the plan view are the confirmation ----
+  // ---- starting: the form is the confirmation ----
 
   // What a start would build, read locally into the view: the branch and commit, and warnings.
   readGitState(view, cx) {
     const repo = this.repo, on = this.at?.machine;
     cx.spawn(async (cx) => {
       const r = await exec("sh", gitStateArgs(repo), { on }).catch(() => null);
-      view.git = r ? confirmation(parseGitState(r.stdout)) : { text: "Couldn't read the branch here.", warnings: [] };
+      view.git = r ? confirmation(parseGitState(r.stdout), view.env) : { text: "Couldn't read the branch here.", warnings: [], block: null };
       cx.notify();
     });
   }
 
-  // The lines above a start button: the commit line, its warnings and an error.
-  noteCount(view) { return 1 + (view.git?.warnings?.length ?? 0) + (view.error ? 1 : 0); }
+  // What stops the form's button: the CLI's branch rule for a pipeline that deploys, or a branch
+  // origin doesn't have.
+  blocked(view) { return branchBlock(view.p?.branch_refusal, this.branch) || view.git?.block || null; }
 
-  // A click on Run or "Start N runs": the CLI with --yes --no-wait --json, once at a time. Success goes
-  // back to the list with fresh runs; a failure stays, with the CLI's message.
+  // The lines above the button: the commit line, its warnings, what blocks it and an error.
+  noteCount(view) { return 1 + (view.git?.warnings?.length ?? 0) + (this.blocked(view) ? 1 : 0) + (view.error ? 1 : 0); }
+
+  // A click on Run or Deploy: the CLI with --yes --no-wait --json, once at a time. Success goes back
+  // to the list with fresh runs; a failure stays, with the CLI's message.
   start(view, line, cx) {
     if (view.busy) return;
     Object.assign(view, { busy: true, error: null });
@@ -332,8 +320,8 @@ export default class Pipelines extends View {
       const repo = this.repo, on = this.at?.machine;
       cx.spawn(async () => {
         const r = await exec("sh", gitStateArgs(repo), { on }).catch(() => null);
-        const git = r ? confirmation(parseGitState(r.stdout)) : { text: "Couldn't read the branch here.", warnings: [] };
-        this.openPopup(null, { ask: p.name, git }, formHeight(fieldsOf(p), 1 + git.warnings.length));
+        const git = r ? confirmation(parseGitState(r.stdout), deploysTo(p)) : { text: "Couldn't read the branch here.", warnings: [], block: null };
+        this.openPopup({ ask: p.name, git }, formHeight(fieldsOf(p), this.noteCount({ p, git })));
       });
       return;
     }
@@ -347,7 +335,7 @@ export default class Pipelines extends View {
     const boxes = {};
     // Enter in a box doesn't start: only a click on Run does.
     for (const f of fields.filter((f) => !f.options)) boxes[f.name] = InputState.new({ value: answers[f.name], placeholder: f.default ?? "required" });
-    this.asking = { p, fields, answers, boxes, busy: false, error: null, git: this.given.git };
+    this.asking = { p, env: deploysTo(p), fields, answers, boxes, busy: false, error: null, git: this.given.git };
     if (!this.asking.git) this.readGitState(this.asking, cx);
     const first = Object.values(boxes)[0];
     if (first) { first.focus(); cx.timer.after(100, () => first.focus()); }
@@ -361,48 +349,21 @@ export default class Pipelines extends View {
     return answers;
   }
 
-  // Run: starts the pipeline with the answers, and keeps them for next time.
+  // Run or Deploy: starts one run of the pipeline with the answers, and keeps them for next time.
   go(cx) {
     const a = this.asking;
-    if (!a || a.busy) return;
+    if (!a || a.busy || this.blocked(a)) return;
     const answers = this.current();
     if (missing(a.fields, answers).length) return;
     setShared(ANSWERS, { ...(shared(ANSWERS) ?? {}), [`${this.key()}|${a.p.name}`]: answers });
     this.start(a, pipelineLine(this.cmd, a.p.name, a.fields, answers), cx);
   }
 
-  // Back from the form or the plan: the list, in a popup of the list's size again.
+  // Back from the form: the list, in a popup of the list's size again.
   backToList(cx) {
     this.asking = null;
-    this.planning = null;
     if (this.overlay && this.opened) this.openPopup();
     cx.notify();
-  }
-
-  // Deploy to DEV: a popup for the plan, a dry run that starts nothing, then "Start N runs" from it.
-  plan(cx) {
-    if (this.overlay && !props()?.plan) {
-      const picked = this.picked();
-      return this.openPopup(null, { plan: true, picked }, planHeight(Math.max(1, picked.length || this.models().length), 1));
-    }
-    const view = { loading: true, plan: null, picked: this.given.picked ?? this.picked(), busy: false, error: null, git: null };
-    this.planning = view;
-    this.readGitState(view, cx);
-    cx.spawn(async (cx) => {
-      const r = await exec("sh", lineArgs(planLine(this.cmd, view.picked)), { cwd: this.repo, on: this.at?.machine, timeout: 300000 })
-        .catch((e) => ({ code: -1, stdout: "", stderr: firstLine(e) }));
-      const p = parsePlan(r);
-      if (p.error) view.error = p.error;
-      else view.plan = p;
-      view.loading = false;
-      cx.notify();
-    });
-    cx.notify();
-  }
-
-  deploy(cx) {
-    const v = this.planning;
-    if (v?.plan?.count) this.start(v, deployLine(this.cmd, v.picked), cx);
   }
 
   // ---- drawing ----
@@ -424,7 +385,7 @@ export default class Pipelines extends View {
   render(cx) {
     const t = theme();
     if (this.role !== "list") return this.bar(t);
-    return this.asking ? this.form(t) : this.planning ? this.planView(t) : this.list(t);
+    return this.asking ? this.form(t) : this.list(t);
   }
 
   bar(t) {
@@ -448,15 +409,6 @@ export default class Pipelines extends View {
       .when(state === "failed" || state === "stopped", (el) => el.child(div().flex_none().text_color(t.ansi1).child("✗"))));
   }
 
-  button(id, label, primary, onClick, t) {
-    return h_flex().id(id).h(22).px(8).gap(5).flex_none().items_center().rounded(5).cursor_pointer().text_size(11.5)
-      .bg(primary ? t.accent : t.raised).text_color(primary ? t.accent_foreground : t.foreground)
-      .hover((s) => (primary ? s.opacity(0.9) : s.bg(t.hover)))
-      .on_click((_e, cx) => { cx.stop_propagation?.(); onClick(cx); })
-      .when(primary, (el) => el.child(svg(`${ICON}/play.svg`).size(10)))
-      .child(label);
-  }
-
   pill(id, label, on, onClick, t) {
     return div().id(id).h(22).px(8).flex().items_center().rounded(5).cursor_pointer().text_size(11.5)
       .bg(on ? t.accent : t.raised).text_color(on ? t.accent_foreground : t.muted)
@@ -465,32 +417,22 @@ export default class Pipelines extends View {
       .child(label);
   }
 
-  deployRows(t) {
-    const models = this.models();
-    const picked = this.picked();
-    // Deploy shows the plan, a dry run, first: only its "Start N runs" starts anything.
-    const rows = [h_flex().h(ROW_H).flex_none().px(8).gap(6).items_center()
-      .child(this.lead(null, t))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child("Deploy to DEV"))
-      .child(this.button("deploy", "Deploy…", true, (cx) => this.plan(cx), t))];
-    if (models.length) {
-      rows.push(h_flex().flex_wrap().flex_none().gap(4).px(24).pb(4)
-        .tooltip(picked.length ? "Only the models picked" : "None picked: every model")
-        .children(models.map((m, n) => this.pill(`model-${n}`, m, picked.includes(m), () => this.toggle(m), t))));
-    }
-    return rows;
-  }
-
+  // A pipeline, named as in the file. One that deploys carries a slight hint: "deploys to dev" and its
+  // own icon, where a test pipeline has the play icon.
   pipelineRow(p, t, i) {
     const can = p.runnable === true;
+    const env = deploysTo(p);
+    const verb = env ? "Deploy" : "Run";
     return h_flex().id(`pipe-${i}`).h(ROW_H).flex_none().px(8).gap(6).items_center().rounded(6)
       .when(can, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
-        .tooltip(p.variables?.length ? "Choose its variables, then Run" : "Check the branch, then Run")
+        .tooltip(p.variables?.length ? `Choose its variables, then ${verb}` : `Check the branch, then ${verb}`)
         .on_click((_e, cx) => this.ask(p, cx)))
       .when(!can, (el) => el.tooltip(p.reason ? `Protected: ${p.reason}` : "Protected"))
-      .child(this.lead(null, t))
+      .child(div().w(10).flex_none().flex().justify_center()
+        .child(svg(`${ICON}/${env ? "deploy" : "play"}.svg`).size(11).text_color(!can ? t.dim : env ? t.ansi4 : t.ansi2)))
       .child(div().flex_1().min_w(0).truncate().text_color(can ? t.foreground : t.dim).child(p.name))
-      .when(can, (el) => el.child(svg(`${ICON}/play.svg`).size(11).flex_none().text_color(t.ansi2)));
+      .when(Boolean(env), (el) => el.child(div().flex_none().max_w(120).truncate().px(5).rounded(4).text_size(10.5)
+        .bg(t.raised).text_color(t.dim).child(`deploys to ${env}`)));
   }
 
   // The protected pipelines, folded into one dim row that opens them in place; the rows scroll.
@@ -533,14 +475,16 @@ export default class Pipelines extends View {
     const runs = [section("Latest runs"), ...(s?.runs?.length
       ? s.runs.map((r, i) => this.runRow(r, t, i))
       : [div().px(8).pt(4).text_size(12).text_color(t.dim).child(s ? "No runs yet." : "Loading…")])];
-    // The row says Deploy to DEV itself; without a dev pipeline it isn't there at all.
-    const deploy = v.deploy ? [div().h(6).flex_none(), ...this.deployRows(t)] : [];
-    const body = this.section === "pipelines" ? [...pipelines, ...deploy, ...runs] : [...deploy, ...pipelines, ...runs];
+    // The branch first, as in Bitbucket's dialog: the local checked-out one, which every run uses.
+    const branch = h_flex().mt(6).h(ROW_H).flex_none().px(8).gap(8).items_center()
+      .child(div().flex_none().text_size(11).text_color(t.dim).child("Branch"))
+      .child(div().min_w(0).truncate().px(6).py(1).rounded(4).bg(t.raised).text_size(12).text_color(t.foreground).child(this.branch ?? "detached HEAD"));
+    const body = [branch, ...pipelines, ...runs];
     return v_flex().w_full().h(height).bg(t.popover).text_size(13)
       .child(h_flex().px(14).h(HEAD_H).flex_none().gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().flex_none().font_semibold().text_color(t.foreground).child("Pipelines"))
         .when(Boolean(this.repo), (el) => el.child(div().min_w(0).truncate().px(6).py(1).rounded(4).text_size(11).bg(t.raised).text_color(t.dim)
-          .child(`${this.repoName()}${this.branch ? `  ${this.branch}` : ""}`)))
+          .child(this.repoName())))
         .child(div().flex_1())
         .when(Boolean(this.repo), (el) => el.child(this.icon("refresh", "rotate", this.fetching ? "Refreshing…" : "Refresh", t.muted, (cx) => this.refresh(cx, true), t)))
         .child(div().id("close").flex_none().text_size(11).text_color(t.dim).cursor_pointer()
@@ -558,6 +502,7 @@ export default class Pipelines extends View {
     return v_flex().flex_none().px(14).pt(8)
       .child(line("confirm", view.git?.text ?? "Reading the branch…", t.muted))
       .children((view.git?.warnings ?? []).map((w, n) => line(`warn-${n}`, `⚠ ${w}`, t.ansi3)))
+      .when(Boolean(this.blocked(view)), (el) => el.child(line("block", this.blocked(view), t.blocked)))
       .when(Boolean(view.error), (el) => el.child(line("start-error", view.error, t.blocked)));
   }
 
@@ -582,7 +527,7 @@ export default class Pipelines extends View {
   }
 
   // The questions for a pipeline's variables: allowed values as pills, free values in a box. Back and
-  // Esc in the header; above Run, what it confirms; Run only from a click.
+  // Esc in the header; above the button, what it confirms; Run or Deploy only from a click.
   form(t) {
     const a = this.asking;
     const height = this.height();
@@ -601,28 +546,7 @@ export default class Pipelines extends View {
         .when(!a.fields.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("No variables.")))
         .children(a.fields.map(question)))
       .child(this.notes(a, t))
-      .child(this.footer("ask-run", runButton({ busy: a.busy, lacking }), lacking.length ? `Needs ${lacking.join(", ")}` : null, (cx) => this.go(cx), t));
-  }
-
-  // Deploy to DEV's plan: each run the deploy would start or skip, what it confirms, and the button.
-  planView(t) {
-    const v = this.planning;
-    const height = this.height();
-    const runs = v.plan?.runs ?? [];
-    const back = (cx) => this.backToList(cx);
-    const row = (r, i) => h_flex().id(`plan-${i}`).h(ROW_H).flex_none().px(8).gap(6).items_center()
-      .child(this.lead(null, t))
-      .child(div().flex_none().text_color(r.skip ? t.dim : t.foreground).child(r.name))
-      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(r.pipeline))
-      .when(Boolean(r.skip), (el) => el.child(div().flex_none().max_w(140).truncate().text_size(11).text_color(t.dim).tooltip(r.skip).child(`skip: ${r.skip}`)));
-    return v_flex().id("plan").w_full().h(height).bg(t.popover).text_size(13)
-      .on_key_down((e, cx) => { if (e.key === "escape" && !v.busy) { back(cx); cx.stop_propagation(); } })
-      .child(this.header(`Deploy to DEV${v.picked.length ? `: ${v.picked.join(", ")}` : ""}`, back, t))
-      .child(v_flex().id("plan-runs").w_full().h(height - HEAD_H - FOOT_H - notesHeight(this.noteCount(v))).px(6).pt(8).overflow_y_scrollbar()
-        .when(v.loading, (el) => el.child(div().px(8).text_size(12).text_color(t.dim).child("Planning: a dry run, nothing starts…")))
-        .when(!v.loading && !runs.length && !v.error, (el) => el.child(div().px(8).text_size(12).text_color(t.dim).child("Nothing to deploy.")))
-        .children(runs.map(row)))
-      .child(this.notes(v, t))
-      .child(this.footer("plan-start", startButton({ busy: v.busy, loading: v.loading, count: v.plan?.count ?? 0 }), null, (cx) => this.deploy(cx), t));
+      .child(this.footer("ask-run", runButton({ busy: a.busy, lacking, deploys: Boolean(a.env), blocked: this.blocked(a) }),
+        lacking.length ? `Needs ${lacking.join(", ")}` : null, (cx) => this.go(cx), t));
   }
 }
