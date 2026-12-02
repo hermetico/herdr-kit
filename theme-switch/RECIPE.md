@@ -2,7 +2,7 @@
 
 A palette in Herdr's status bar. Click it for a menu of every theme, grouped by family, with Light,
 Dark and System at the top. A pick changes the colors of the layout on screen and nothing else: the
-layout stays. It comes with eleven themes: Catppuccin, Tokyo Night and Ayu in all their variants.
+layout stays. It comes with twelve themes: Catppuccin, Tokyo Night and Ayu in all their variants, and Sodium Haze.
 
 ## What you see
 
@@ -30,7 +30,7 @@ layout stays. It comes with eleven themes: Catppuccin, Tokyo Night and Ayu in al
 
 ## The themes
 
-`themes/*.json`, eleven files in Herdr's theme format:
+`themes/*.json`, twelve files in Herdr's theme format:
 
 - Terminal colors, cursor and selection come from each variant's Alacritty file at
   terminalcolors.com.
@@ -39,6 +39,10 @@ layout stays. It comes with eleven themes: Catppuccin, Tokyo Night and Ayu in al
 - Tokyo Night's and Ayu's panel colors are mixed from the theme's background and foreground, so
   every theme has the same contrast steps.
 - The accent is the theme's blue, except Ayu, whose accent is its yellow.
+- Sodium Haze is the kit's own dark theme: amber haze and rust over warm umber blacks, like sodium
+  lamps in fog. Its accent is a burnt orange, its yellow the amber, and every ANSI color is at least
+  4.5:1 on the background except the two blacks; bright black is 4.1:1 for comments. It has no
+  family, so the menu lists it under Herdr.
 
 ## Built from
 
@@ -71,7 +75,7 @@ Copy `mods/theme-switch` into `~/.config/herdr-app/mods/` and the files in `them
 
 - `node theme-switch/mods/theme-switch/test_logic.mjs` prints `ok`, and `herdr-app check
   theme-switch/mods/theme-switch` passes.
-- Clicking the palette opens the menu with all eleven themes plus Herdr's own.
+- Clicking the palette opens the menu with all twelve themes plus Herdr's own.
 - Picking Ayu Mirage turns the window Ayu Mirage, and `layouts()` and the shown layout are
   unchanged.
 - Dark with a light theme picked switches `appearance` to `"light"` in `settings.json`, and System
