@@ -10,7 +10,7 @@ import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { checking, closeOverlay, exec, focused, nextCommand, openOverlay, panes, props, run, setShared, shared, spaces, theme, window } from "herdr";
 import {
-  answersFor, ago, argv, baseName, commandOf, confirmation, deployLine, describeRun, fieldsOf, formHeight, gitStateArgs, latestOn,
+  answersFor, ago, argv, baseName, chipTip, commandOf, confirmation, deployLine, describeRun, fieldsOf, formHeight, gitStateArgs, latestOn,
   lineArgs, listArgs, listHeight, listIsCurrent, locateArgs, logLine, missing, notesHeight, parseGitState, parseList, parseLocate,
   parsePlan, parseStart, parseStatus, pipelineLine, pipelineRows, planHeight, planLine, repoKey, runButton, runState, sections, shouldPoll, SIZE,
   startButton, stateOf, statusArgs, stopLine, tabKey,
@@ -434,14 +434,15 @@ export default class Pipelines extends View {
     if (!this.repo) return root;
     const latest = latestOn(this.status()?.runs, this.branch);
     const state = latest ? runState(latest) : null;
-    return root.child(h_flex().id("pipelines-open").h(20).px(7).gap(5).flex_none().items_center().rounded(5).max_w(300).cursor_pointer()
+    // Only the icon, "Pipelines" and the mark, never clipped: the tasks chip beside it names the repo,
+    // and the tooltip does too.
+    return root.child(h_flex().id("pipelines-open").h(20).px(7).gap(5).flex_none().items_center().rounded(5).cursor_pointer()
       .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
       .when(state === "running", (el) => el.bg(t.raised))
-      .tooltip(describeRun(latest))
+      .tooltip(chipTip(this.repoName(), latest))
       .on_click(() => this.openPopup())
       .child(svg(`${ICON}/play.svg`).size(11).flex_none().text_color(t.ansi4))
       .child(div().flex_none().child("Pipelines"))
-      .child(div().min_w(0).truncate().text_color(t.dim).child(this.repoName()))
       .when(state === "running", (el) => el.child(div().flex_none().size(6).rounded(3).bg(t.working)))
       .when(state === "done", (el) => el.child(div().flex_none().text_color(t.ansi2).child("✓")))
       .when(state === "failed" || state === "stopped", (el) => el.child(div().flex_none().text_color(t.ansi1).child("✗"))));

@@ -316,6 +316,9 @@ export function describeRun(r, now = Date.now()) {
   return `#${r.build_number} ${r.status ?? r.result ?? r.state}, ${r.pipeline ?? "a pipeline"} on ${r.branch ?? "?"}${when ? `, ${when === "now" ? "just now" : `${when} ago`}` : ""}`;
 }
 
+/** The chip's tooltip: the repo's name, then its latest run on the branch. */
+export const chipTip = (repo, run, now = Date.now()) => `${repo}: ${describeRun(run, now)}`;
+
 /** Whether to ask Bitbucket again: only while someone looks or something runs, and never while the
  *  window is hidden. */
 export const shouldPoll = ({ visible, popup, tabsRunning, runsRunning }) => visible !== false && Boolean(popup || tabsRunning || runsRunning);

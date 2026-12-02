@@ -16,7 +16,7 @@ A run's log opens in a tab of its own, and so does a stop, where the tool asks f
 The command is a block prop, `command`, default `deploy`; the bar hands it to its popup:
 
 ```json
-{ "id": "pipelines", "type": "block", "size": { "px": 240 }, "content": { "mod": "pipelines", "props": { "command": "bbp" } } }
+{ "id": "pipelines", "type": "block", "size": { "px": 130 }, "content": { "mod": "pipelines", "props": { "command": "bbp" } } }
 ```
 
 It may be a program name, a path, or the start of a command line. `$HOME/.local/bin`, where `uv tool`
@@ -42,10 +42,10 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
 
 - **In the status bar**, a block of the layout's status row, 11.8px text, 10px side padding: one
   Pipelines chip in a repo with a `bitbucket-pipelines.yml`, and nothing at all otherwise. The chip
-  holds a play icon in `ansi4`, "Pipelines" in `muted` and the repo folder's name in `dim`, at most
-  300px. The latest run on the current branch marks it: a 6px `working` dot on `raised` while it
+  holds only a play icon in `ansi4`, "Pipelines" in `muted` and the run mark, at its natural width
+  and never clipped; the tasks chip beside it already names the repo. The latest run on the current branch marks it: a 6px `working` dot on `raised` while it
   runs, `✓` in `ansi2` when it succeeded, `✗` in `ansi1` when it failed or was stopped. Hover names
-  that run: number, status, pipeline, branch and how long ago.
+  the repo folder and that run: number, status, pipeline, branch and how long ago.
 - **The popup**, 340px wide at the pointer, on `popover`. A popup opens at a fixed height, so its root
   has its content's exact height, added up from 40px headers, 28px rows and section titles and 8px
   below, capped at 560px; past that the rows scroll. Until the runs and the list for this commit are

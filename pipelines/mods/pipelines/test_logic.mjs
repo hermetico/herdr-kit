@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  answersFor, ago, argv, commandOf, confirmation, deployLine, describeRun, documents, fieldsOf, formHeight, gitStateArgs, latestOn,
+  answersFor, ago, argv, chipTip, commandOf, confirmation, deployLine, describeRun, documents, fieldsOf, formHeight, gitStateArgs, latestOn,
   lineArgs, listArgs, listHeight, listIsCurrent, locateArgs, logLine, missing, parseGitState, parseList, parseLocate, parsePlan, parseStart,
   parseStatus, pillLines, pipelineLine, pipelineRows, planHeight, planLine, quote, runButton, runState, sections, shouldPoll, startButton, stateOf, statusArgs,
   stopLine, tabKey,
@@ -217,6 +217,9 @@ const now = Date.parse("2026-01-02T12:00:00Z");
 assert.deepEqual(["2026-01-02T11:59:30Z", "2026-01-02T11:55:00Z", "2026-01-02T09:00:00Z", "2025-12-30T12:00:00Z", "bad"].map((t) => ago(t, now)), ["now", "5m", "3h", "3d", ""]);
 assert.equal(describeRun(status.runs[1], now), "#43 FAILED, Run Tests on dev, 5m ago");
 assert.equal(describeRun(null, now), "No runs on this branch yet");
+// The chip shows no repo name; its tooltip does.
+assert.equal(chipTip("shop", status.runs[1], now), "shop: #43 FAILED, Run Tests on dev, 5m ago");
+assert.equal(chipTip("shop", null, now), "shop: No runs on this branch yet");
 
 // Polling: only while someone looks or something runs, and never while the window is hidden.
 assert.equal(shouldPoll({ visible: true, popup: false, tabsRunning: false, runsRunning: false }), false);
