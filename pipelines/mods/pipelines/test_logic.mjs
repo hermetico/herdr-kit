@@ -8,7 +8,7 @@ import { join } from "node:path";
 import {
   answersFor, ago, argv, commandOf, confirmation, deployLine, describeRun, documents, fieldsOf, formHeight, gitStateArgs, latestOn,
   lineArgs, listArgs, listHeight, listIsCurrent, locateArgs, logLine, missing, parseGitState, parseList, parseLocate, parsePlan, parseStart,
-  parseStatus, pillLines, pipelineLine, planHeight, planLine, quote, runButton, runState, sections, shouldPoll, startButton, stateOf, statusArgs,
+  parseStatus, pillLines, pipelineLine, pipelineRows, planHeight, planLine, quote, runButton, runState, sections, shouldPoll, startButton, stateOf, statusArgs,
   stopLine, tabKey,
 } from "./logic.mjs";
 
@@ -21,7 +21,7 @@ const LIST = JSON.stringify([{
         { name: "SERVICE_MODEL", protected_values: [], default: "alpha", allowed_values: ["alpha", "beta"] },
         { name: "REGION", protected_values: [], default: "eu", allowed_values: ["eu", "us"] },
       ] },
-    { number: 2, name: "2.1-Deployment-STG", kind: null, runnable: false, protected: true, reason: "its name says stg", allowed_by_config: false, variables: [] },
+    { number: 2, name: "deploy-stg", kind: null, runnable: false, protected: true, reason: "its name says stg", allowed_by_config: false, variables: [] },
     { number: 3, name: "Run Tests", kind: null, runnable: true, protected: false, reason: null, allowed_by_config: false,
       variables: [
         { name: "ENV", protected_values: ["stg", "prod"], default: "prod", allowed_values: ["dev", "stg", "prod", "qa"] },
@@ -33,7 +33,7 @@ const LIST = JSON.stringify([{
 
 const list = parseList(LIST);
 assert.equal(list.runner, true);
-assert.deepEqual(list.pipelines.map((p) => p.name), ["deploy-dev", "2.1-Deployment-STG", "Run Tests"]);
+assert.deepEqual(list.pipelines.map((p) => p.name), ["deploy-dev", "deploy-stg", "Run Tests"]);
 assert.deepEqual(list.models, ["alpha", "beta"]);
 
 // An older CLI without the runner fields: no pipeline list, the models still come through.
@@ -44,11 +44,25 @@ assert.throws(() => parseList("not json"));
 
 // The Deploy to DEV row only with a dev pipeline; the dev pipelines then stay out of the Pipelines list.
 assert.deepEqual(sections(list).deploy, true);
-assert.deepEqual(sections(list).pipelines.map((p) => p.name), ["2.1-Deployment-STG", "Run Tests"]);
+// What can run comes first; the protected ones follow, folded into one row.
+assert.deepEqual(sections(list).pipelines.map((p) => p.name), ["Run Tests", "deploy-stg"]);
+assert.deepEqual(sections(list).runnable.map((p) => p.name), ["Run Tests"]);
+assert.deepEqual(sections(list).locked.map((p) => p.name), ["deploy-stg"]);
 const testsOnly = parseList(JSON.stringify([{ source: "x", pipelines: [{ number: 1, name: "Run Tests", kind: null, runnable: true, protected: false, reason: null, allowed_by_config: false, variables: [] }] }]));
-assert.deepEqual(sections(testsOnly), { deploy: false, pipelines: testsOnly.pipelines });
-assert.deepEqual(sections(old), { deploy: true, pipelines: [] }); // an older CLI: the row, no Pipelines section
-assert.deepEqual(sections(null), { deploy: false, pipelines: [] }); // not listed yet
+assert.deepEqual(sections(testsOnly), { deploy: false, pipelines: testsOnly.pipelines, runnable: testsOnly.pipelines, locked: [] });
+assert.deepEqual(sections(old), { deploy: true, pipelines: [], runnable: [], locked: [] }); // an older CLI: the row, no Pipelines section
+assert.deepEqual(sections(null), { deploy: false, pipelines: [], runnable: [], locked: [] }); // not listed yet
+// A repo with many protected pipelines: the runnable ones in the file's order, then the rest.
+const pipe = (name, runnable, kind = null) => ({ number: 0, name, kind, runnable, protected: !runnable, reason: runnable ? null : "protected", allowed_by_config: false, variables: [] });
+const many = parseList(JSON.stringify([{ source: "x", pipelines: [
+  pipe("deploy-dev", true, "dev"), pipe("deploy-stg", false), pipe("gamma", true), pipe("deploy-prod", false), pipe("alpha", true), pipe("beta-stg", false),
+] }]));
+const mv = sections(many);
+assert.deepEqual(mv.pipelines.map((p) => p.name), ["gamma", "alpha", "deploy-stg", "deploy-prod", "beta-stg"]);
+assert.equal(pipelineRows(mv), 3); // gamma, alpha and "3 protected"
+assert.equal(pipelineRows(mv, true), 6);
+assert.equal(pipelineRows(sections(testsOnly), true), 1); // nothing protected: no folded row
+assert.equal(pipelineRows(sections(null)), 0);
 
 // The list is asked for again only when HEAD's commit moved, or after an error.
 assert.equal(listIsCurrent({ head: "abc", error: null }, "abc"), true);
@@ -65,6 +79,9 @@ assert.equal(listHeight({ runs: 0 }), 40 + 28 + 22 + 8); // "No runs yet." under
 assert.equal(listHeight({ errors: 2, runs: 1 }), 40 + 52 + 28 + 28 + 8);
 assert.equal(listHeight({ pipelines: 20, runs: 8 }), 560);
 assert.equal(listHeight({ repo: false }), 40 + 44 + 8);
+// Before the runs and this commit's list are kept, the popup opens at the cap: it can't grow later.
+assert.equal(listHeight({ known: false, runs: 0 }), 560);
+assert.equal(listHeight({ known: false, repo: false }), 40 + 44 + 8);
 assert.equal(pillLines(["alpha", "beta", "gamma"], 280), 1);
 assert.equal(pillLines(Array(12).fill("linux/amd64"), 280), 6);
 assert.equal(pillLines([], 280), 0);

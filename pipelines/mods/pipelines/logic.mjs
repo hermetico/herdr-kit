@@ -63,12 +63,21 @@ export function parseList(stdout) {
 }
 
 /** What the popup shows from a list: the Deploy to DEV row only when a pipeline of kind "dev" is
- *  there, and the Pipelines section, without the dev pipelines while that row covers them. */
+ *  there, and the Pipelines section, without the dev pipelines while that row covers them. The ones
+ *  the CLI can run come first, in the file's order; the protected ones follow, folded into one row
+ *  until it is clicked, so a repo with many protected pipelines still shows what can run. */
 export function sections(list) {
   const all = list?.pipelines ?? [];
   const deploy = all.some((p) => p?.kind === "dev");
-  return { deploy, pipelines: list?.runner ? all.filter((p) => !(deploy && p?.kind === "dev")) : [] };
+  const shown = list?.runner ? all.filter((p) => !(deploy && p?.kind === "dev")) : [];
+  const runnable = shown.filter((p) => p?.runnable === true);
+  const locked = shown.filter((p) => p?.runnable !== true);
+  return { deploy, pipelines: [...runnable, ...locked], runnable, locked };
 }
+
+/** The rows the Pipelines section takes: each runnable one, the "N protected" row, and the protected
+ *  ones themselves once it is open. */
+export const pipelineRows = (v, open = false) => v.runnable.length + (v.locked.length ? 1 + (open ? v.locked.length : 0) : 0);
 
 /** A list is still good while HEAD's commit hasn't moved: reopening on the same commit asks no one. */
 export const listIsCurrent = (cached, head) => Boolean(cached && !cached.error && head && cached.head === head);
@@ -93,9 +102,12 @@ const pillsHeight = (labels, width) => {
 };
 
 /** The list's height: header, the Deploy to DEV row with its model pills, the Pipelines section,
- *  the runs, error lines. Capped at 560px; past that the rows scroll. */
-export function listHeight({ deploy = false, models = [], pipelines = 0, runs = 0, errors = 0, repo = true }) {
+ *  the runs, error lines. Capped at 560px; past that the rows scroll. While the list for this commit
+ *  or the runs aren't known yet, `known` is false and the popup opens at the cap: it can't grow once
+ *  open, and closing it to reopen at the right size would move it under the pointer. */
+export function listHeight({ deploy = false, models = [], pipelines = 0, runs = 0, errors = 0, repo = true, known = true }) {
   if (!repo) return SIZE.head + 2 * SIZE.note + SIZE.pad;
+  if (!known) return SIZE.cap;
   let h = SIZE.head + errors * SIZE.error;
   if (deploy) h += SIZE.gap + SIZE.row + (models.length ? pillsHeight(models, 280) + 4 : 0);
   if (pipelines) h += SIZE.title + pipelines * SIZE.row;

@@ -48,7 +48,8 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
   that run: number, status, pipeline, branch and how long ago.
 - **The popup**, 340px wide at the pointer, on `popover`. A popup opens at a fixed height, so its root
   has its content's exact height, added up from 40px headers, 28px rows and section titles and 8px
-  below, capped at 560px; past that the rows scroll.
+  below, capped at 560px; past that the rows scroll. Until the runs and the list for this commit are
+  kept, it can't know that height, so it opens at the 560px cap and fills in.
   - A 40px header: "Pipelines" semibold, the repo and branch as a chip on `raised`, a refresh icon
     and Esc.
   - **Deploy to DEV**, a row of its own without a section title, only when the list has a pipeline of
@@ -56,8 +57,10 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
     `SERVICE_MODEL` values, they follow as 22px pills; the picked ones are on `accent`, and none
     picked means every model.
   - **Pipelines**: each pipeline of the file, 28px rows, without the dev pipelines while the Deploy
-    to DEV row covers them. A runnable one has a play icon and opens the form. A protected one is
-    `dim`, says why on hover and can't be clicked.
+    to DEV row covers them. The runnable ones come first, in the file's order, each with a play icon,
+    and open the form. The protected ones follow, folded into one `dim` row, "N protected" with `▸`,
+    so a repo with many STG and production pipelines still shows what can run. A click unfolds them
+    in place, where the rows scroll: each is `dim`, says why on hover and can't be clicked.
   - **Latest runs**, of every branch: a lead mark, `#N`, the pipeline, the branch and age in `dim`,
     a `log` link, and while it runs a stop icon in `ansi1`.
   - Errors from the tool show in `blocked`, one line each.
@@ -99,9 +102,11 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
   commit, since that is what Bitbucket builds. A warning shows when the branch isn't pushed, when
   there are uncommitted changes, or when HEAD is ahead of or behind origin, saying which: `--yes`
   skips the tool's own warning about them.
-- **Popup sizes:** a popup opens at a fixed height and doesn't follow its content later. So the list,
-  each form and the plan open as popups of their own size, and the root keeps the height its popup
-  opened with: the footer stays and, when a line is added, the middle scrolls.
+- **Popup sizes:** a popup opens at a fixed height and doesn't follow its content later, and an open
+  popup can't be resized. So the list, each form and the plan open as popups of their own size, and
+  the root keeps the height its popup opened with: the footer stays and, when a line is added, the
+  middle scrolls. The list's size needs the runs and this commit's list; without them it opens at the
+  560px cap rather than closing and reopening once they land, which would move it under the pointer.
 - **Tabs:** one per log and per stop, `log #N` and `stop #N`. Clicking one whose tab is open shows
   that tab. The tab runs `sh -c`:
   title the terminal `▶ name`, run the tool, then title it `✔ name` or `✖ name`, print the result and
@@ -145,8 +150,9 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
 - In a git repo with `bitbucket-pipelines.yml` and the tool installed, the chip shows with the repo's
   name; in a folder without the file, or without the tool, nothing shows.
 - With a stand-in tool that prints fixture JSON, the popup lists Deploy to DEV with the model pills,
-  the pipelines with protected ones `dim` and the dev pipeline left out, and the runs with their
-  marks, with no empty space below them. A stand-in with only a pipeline without variables shows no
+  the runnable pipelines first, the protected ones folded into "N protected", the dev pipeline left
+  out, and the runs with their marks, with no empty space below them. On a commit whose list isn't
+  kept yet, the popup opens at 560px and fills in. A stand-in with only a pipeline without variables shows no
   Deploy to DEV row, and its form shows Back, Esc and Run.
 - Clicking a runnable pipeline with variables shows the form with the defaults picked, protected
   values left out and Run `dim` until every required value is there.

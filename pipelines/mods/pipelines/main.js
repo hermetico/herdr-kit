@@ -12,7 +12,7 @@ import { checking, closeOverlay, exec, focused, nextCommand, openOverlay, panes,
 import {
   answersFor, ago, argv, baseName, commandOf, confirmation, deployLine, describeRun, fieldsOf, formHeight, gitStateArgs, latestOn,
   lineArgs, listArgs, listHeight, listIsCurrent, locateArgs, logLine, missing, notesHeight, parseGitState, parseList, parseLocate,
-  parsePlan, parseStart, parseStatus, pipelineLine, planHeight, planLine, repoKey, runButton, runState, sections, shouldPoll, SIZE,
+  parsePlan, parseStart, parseStatus, pipelineLine, pipelineRows, planHeight, planLine, repoKey, runButton, runState, sections, shouldPoll, SIZE,
   startButton, stateOf, statusArgs, stopLine, tabKey,
 } from "./logic.mjs";
 
@@ -57,7 +57,7 @@ export default class Pipelines extends View {
     this.wantPlan = props()?.plan === true;
     this.opened = typeof props()?.height === "number" ? props().height : null;
     this.given = { git: props()?.git ?? null, picked: Array.isArray(props()?.picked) ? props().picked : null };
-    Object.assign(this, { at: null, repo: null, branch: null, head: null, busy: false, fetching: false, asking: null, planning: null });
+    Object.assign(this, { at: null, repo: null, branch: null, head: null, busy: false, fetching: false, asking: null, planning: null, unfolded: false });
     if (checking()) return; // `herdr-app check` renders the empty chip without running the CLI
     this.locate(cx);
     // Looks rest while the window is hidden, covered or minimized.
@@ -89,16 +89,17 @@ export default class Pipelines extends View {
     if (this.overlay) closeOverlay(this.overlay);
   }
 
-  // The list's height from what is known now.
+  // The list's height from what is known now: the cap until the runs and this commit's list are kept.
   listHeightNow() {
     const s = this.status();
     const l = this.listed();
     const v = sections(l);
     return listHeight({
       repo: Boolean(this.repo),
+      known: Boolean(s && l && l.head === this.head),
       deploy: v.deploy,
       models: v.deploy ? l?.models ?? [] : [],
-      pipelines: v.pipelines.length,
+      pipelines: pipelineRows(v, this.unfolded),
       runs: s?.runs?.length ?? 0,
       errors: [s?.error, l?.error].filter(Boolean).length,
     });
@@ -491,6 +492,18 @@ export default class Pipelines extends View {
       .when(can, (el) => el.child(svg(`${ICON}/play.svg`).size(11).flex_none().text_color(t.ansi2)));
   }
 
+  // The protected pipelines, folded into one dim row that opens them in place; the rows scroll.
+  lockedRows(locked, t) {
+    if (!locked.length) return [];
+    const head = h_flex().id("protected").h(ROW_H).flex_none().px(8).gap(6).items_center().rounded(6).cursor_pointer()
+      .hover((s) => s.bg(t.hover)).tooltip(this.unfolded ? "Fold them again" : "Pipelines this tool won't start")
+      .on_click((_e, cx) => { this.unfolded = !this.unfolded; cx.notify(); })
+      .child(this.lead(null, t))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`${locked.length} protected`))
+      .child(div().flex_none().text_size(11).text_color(t.dim).child(this.unfolded ? "▾" : "▸"));
+    return [head, ...(this.unfolded ? locked.map((p, i) => this.pipelineRow(p, t, `locked-${i}`)) : [])];
+  }
+
   runRow(r, t, i) {
     const state = runState(r);
     const when = ago(r.created_on);
@@ -513,7 +526,9 @@ export default class Pipelines extends View {
     const section = (label) => div().px(8).pt(8).pb(2).flex_none().text_size(11).font_medium().text_color(t.dim).child(label);
     const errors = [s?.error, l?.error].filter(Boolean);
     const v = sections(l);
-    const pipelines = v.pipelines.length ? [section("Pipelines"), ...v.pipelines.map((p, i) => this.pipelineRow(p, t, i))] : [];
+    const pipelines = v.pipelines.length
+      ? [section("Pipelines"), ...v.runnable.map((p, i) => this.pipelineRow(p, t, i)), ...this.lockedRows(v.locked, t)]
+      : [];
     const runs = [section("Latest runs"), ...(s?.runs?.length
       ? s.runs.map((r, i) => this.runRow(r, t, i))
       : [div().px(8).pt(4).text_size(12).text_color(t.dim).child(s ? "No runs yet." : "Loading…")])];
