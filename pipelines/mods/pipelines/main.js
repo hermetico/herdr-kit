@@ -417,22 +417,20 @@ export default class Pipelines extends View {
       .child(label);
   }
 
-  // A pipeline, named as in the file. One that deploys carries a slight hint: "deploys to dev" and its
-  // own icon, where a test pipeline has the play icon.
+  // A pipeline, named as in the file. One that deploys has its own icon, where a test pipeline has the
+  // play icon; the environment shows on hover.
   pipelineRow(p, t, i) {
     const can = p.runnable === true;
     const env = deploysTo(p);
     const verb = env ? "Deploy" : "Run";
     return h_flex().id(`pipe-${i}`).h(ROW_H).flex_none().px(8).gap(6).items_center().rounded(6)
       .when(can, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
-        .tooltip(p.variables?.length ? `Choose its variables, then ${verb}` : `Check the branch, then ${verb}`)
+        .tooltip(`${env ? `Deploys to ${env}. ` : ""}${p.variables?.length ? `Choose its variables, then ${verb}` : `Check the branch, then ${verb}`}`)
         .on_click((_e, cx) => this.ask(p, cx)))
       .when(!can, (el) => el.tooltip(p.reason ? `Protected: ${p.reason}` : "Protected"))
       .child(div().w(10).flex_none().flex().justify_center()
         .child(svg(`${ICON}/${env ? "deploy" : "play"}.svg`).size(11).text_color(!can ? t.dim : env ? t.ansi4 : t.ansi2)))
-      .child(div().flex_1().min_w(0).truncate().text_color(can ? t.foreground : t.dim).child(p.name))
-      .when(Boolean(env), (el) => el.child(div().flex_none().max_w(120).truncate().px(5).rounded(4).text_size(10.5)
-        .bg(t.raised).text_color(t.dim).child(`deploys to ${env}`)));
+      .child(div().flex_1().min_w(0).truncate().text_color(can ? t.foreground : t.dim).child(p.name));
   }
 
   // The protected pipelines, folded into one dim row that opens them in place; the rows scroll.

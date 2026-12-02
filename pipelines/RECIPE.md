@@ -59,8 +59,8 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
     `raised`, the one every run uses.
   - **Pipelines**: every custom pipeline of the file, named exactly as there, 28px rows. The
     runnable ones come first, in the file's order, and open the form. A test pipeline has a play icon
-    in `ansi2`. One that deploys has an upload icon in `ansi4` and a slight 10.5px tag on `raised`,
-    "deploys to dev", from its steps' `deployment:`. The protected ones follow, folded into one
+    in `ansi2`. One that deploys has an upload icon in `ansi4`, and its hover names the environment
+    from its steps' `deployment:`. The protected ones follow, folded into one
     `dim` row, "N protected" with `▸`, so a repo with many STG and production pipelines still shows
     what can run. A click unfolds them in place, where the rows scroll: each is `dim`, says why on
     hover and can't be clicked.
@@ -151,7 +151,7 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
 - In a git repo with `bitbucket-pipelines.yml` and the tool installed, the chip shows with the repo's
   name; in a folder without the file, or without the tool, nothing shows.
 - With a stand-in tool that prints fixture JSON, the popup shows the branch, then every pipeline
-  named as in the file, the runnable ones first with the DEV deployment tagged "deploys to dev", the
+  named as in the file, the runnable ones first with the DEV deployment's upload icon, the
   protected ones folded into "N protected", and the runs with their marks, with no empty space below
   them. On a commit whose list isn't kept yet, the popup opens at 560px and fills in. A stand-in with
   only a pipeline without variables shows its form with Back, Esc and Run.
