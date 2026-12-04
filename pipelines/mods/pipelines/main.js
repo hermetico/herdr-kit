@@ -452,15 +452,21 @@ export default class Pipelines extends View {
       .hover((s) => s.bg(t.hover)).tooltip(describeRun(r))
       .child(this.lead(state, t))
       .child(div().flex_none().text_color(t.muted).child(`#${r.build_number}`))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(r.pipeline ?? "pipeline"))
+      .child(this.runName(r, t, i))
       .child(div().flex_none().max_w(90).truncate().text_size(11).text_color(t.dim).child(`${r.branch ?? ""}${when ? ` · ${when}` : ""}`))
       .child(div().id(`log-${i}`).flex_none().px(4).rounded(4).cursor_pointer().text_size(11).text_color(t.muted)
         .hover((s) => s.bg(t.raised).text_color(t.foreground)).tooltip(state === "running" ? "Follow its log in a tab" : "Its log in a tab")
         .on_click((_e, cx) => { cx.stop_propagation?.(); this.log(r); }).child("log"))
-      .when(webUrl(r.url) !== null, (el) => el.child(div().id(`link-${i}`).flex_none().px(4).rounded(4).cursor_pointer().text_size(11).text_color(t.muted)
-        .hover((s) => s.bg(t.raised).text_color(t.foreground)).tooltip("Open it in the browser")
-        .on_click((_e, cx) => { cx.stop_propagation?.(); exec("open", [webUrl(r.url)]).catch(() => {}); }).child("link")))
       .when(state === "running", (el) => el.child(this.icon(`stop-${i}`, "square", "Stop it: asks first, in a tab", t.ansi1, () => this.stopRun(r), t)));
+  }
+
+  // The pipeline's name, a link to the run's page in the browser when it has an https url.
+  runName(r, t, i) {
+    const url = webUrl(r.url);
+    const name = div().id(`name-${i}`).flex_initial().min_w(0).truncate().text_color(t.foreground).child(r.pipeline ?? "pipeline");
+    return h_flex().flex_1().min_w(0).child(url === null ? name
+      : name.cursor_pointer().hover((s) => s.underline()).tooltip("Open it in the browser")
+        .on_click((_e, cx) => { cx.stop_propagation?.(); exec("open", [url]).catch(() => {}); }));
   }
 
   list(t) {
