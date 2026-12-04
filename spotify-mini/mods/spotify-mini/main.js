@@ -2,11 +2,11 @@
 // through AppleScript, so a phone or another device that the app follows through Spotify Connect
 // shows and obeys too. No sign-in.
 // Two shapes by props: a status-bar slot (default), or { "mode": "player", "block": "<its block id>" },
-// a sidebar player that is compact or expanded, and hides its own block while nothing is loaded.
+// a sidebar player that is compact or expanded, and shrinks its own block to 0px while nothing is loaded.
 import { View, div, image, svg } from "gpui-kit";
 import { Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, h_flex, v_flex } from "gpui-base";
 import { appHome, checking, exec, nextCommand, layout, props, run, settings, setShared, shared, theme, window } from "herdr";
-import { artUrl, clock, command, elapsed, panDue, panMs, parseState, progress, trackLink, trackUri, READ_SCRIPT } from "./logic.mjs";
+import { artUrl, blockPx, clock, command, elapsed, panDue, panMs, parseState, progress, trackLink, trackUri, READ_SCRIPT } from "./logic.mjs";
 
 function findNode(node, id) {
   if (node?.id === id) return node;
@@ -22,9 +22,6 @@ const ART_DIR = "data/spotify-mini/art";
 const EXPANDED = "spotify-mini.expanded";
 const BIG = "spotify-mini.big-cover";
 const PAD = 12;
-// Heights of the player's block: compact, expanded with the cover beside the text, and expanded with
-// the cover as wide as the block (its side, plus the rows under it).
-const HEIGHT = { compact: 66, expanded: 196, bigExtra: 170, rail: 50 };
 // Narrower than this, the sidebar is a rail: the player shows only play/pause and the time left.
 const RAIL_BELOW = 140;
 const FRONT_MS = 3000;
@@ -45,7 +42,7 @@ export default class SpotifyMini extends View {
     this.readAt = 0;
     this.art = {}; // cover id -> path for image(), or false while downloading or after a failure
     this.shown = null;
-    this.height = null;
+    this.unhid = false;
     this.width = 0; // the block's width, for the big cover
     this.sizes = {}; // scrolling name -> { box, text } widths
     this.pans = {}; // scrolling name -> { phase: 0 or 1, at }
@@ -121,20 +118,25 @@ export default class SpotifyMini extends View {
     this.seek.set_value(Math.round(progress(this.now, (Date.now() - this.readAt) / 1000) * SEEK_STEPS));
   }
 
-  // The player's block shows only while a track is loaded, at the height of its mode. A hidden copy
-  // keeps running, so it can show the block again.
+  // The player's block has its mode's height while a track is loaded, and 0px while none is. It is
+  // never hidden: Herdr starts a mod only when its block shows, so a block hidden across a restart
+  // would never start the player that shows it again. A 0px block takes no space and keeps it running.
   fitBlock() {
-    if (!this.block) return;
-    const want = Boolean(this.now?.title);
-    // The block as the layout has it, not as last asked: a layout reload can hide it again.
+    if (!this.block || !this.readAt) return; // not before the first read: it would shrink, then grow
+    const loaded = Boolean(this.now?.title);
+    this.shown = loaded;
+    // The block as the layout has it, with the saved clicks, not as last asked: a layout reload
+    // resets it to the file's size.
     const node = findNode(layout(), this.block);
-    this.shown = want;
-    if (node && want === Boolean(node.hidden)) run(want ? "layout.show" : "layout.hide", { id: this.block });
-    const px = this.onRail() ? HEIGHT.rail : !isExpanded() ? HEIGHT.compact : isBig() ? this.bigSide() + HEIGHT.bigExtra : HEIGHT.expanded;
-    if (want && px !== this.height) {
-      this.height = px;
-      run("layout.resize", { id: this.block, px });
+    if (!node) return;
+    // Older versions hid the block while idle, and the click is saved. A copy that reloads with this
+    // version undoes it once; after that a hide is the person's own and stays.
+    if (!this.unhid) {
+      this.unhid = true;
+      if (node.hidden) run("layout.show", { id: this.block });
     }
+    const px = blockPx({ loaded, rail: this.onRail(), expanded: isExpanded(), big: isBig(), side: this.bigSide() });
+    if (px !== node.size?.px) run("layout.resize", { id: this.block, px });
   }
 
   onRail() {

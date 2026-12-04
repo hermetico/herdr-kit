@@ -1,6 +1,6 @@
 // Self-check for spotify-mini's helpers: node spotify-mini/mods/spotify-mini/test_logic.mjs
 import assert from "node:assert/strict";
-import { PAN, READ_SCRIPT, artId, artUrl, clock, command, elapsed, panDue, panMs, parseState, progress, trackId, trackLink, trackUri } from "./logic.mjs";
+import { HEIGHT, PAN, READ_SCRIPT, blockPx, artId, artUrl, clock, command, elapsed, panDue, panMs, parseState, progress, trackId, trackLink, trackUri } from "./logic.mjs";
 
 // Reading
 assert.equal(parseState(""), null);
@@ -56,5 +56,14 @@ assert.equal(panMs(3), PAN.minMs);
 assert.ok(!panDue(0, 99999));
 assert.ok(!panDue(60, 2000 + PAN.restMs - 1));
 assert.ok(panDue(60, 2000 + PAN.restMs));
+
+// The player's block: 0px rather than hidden while nothing is loaded
+const shape = { loaded: true, rail: false, expanded: false, big: false, side: 244 };
+assert.equal(blockPx({ ...shape, loaded: false }), 0);
+assert.equal(blockPx({ ...shape, loaded: false, rail: true, expanded: true }), 0);
+assert.equal(blockPx(shape), HEIGHT.compact);
+assert.equal(blockPx({ ...shape, rail: true, expanded: true }), HEIGHT.rail);
+assert.equal(blockPx({ ...shape, expanded: true }), HEIGHT.expanded);
+assert.equal(blockPx({ ...shape, expanded: true, big: true }), 244 + HEIGHT.bigExtra);
 
 console.log("ok");

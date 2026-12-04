@@ -100,3 +100,19 @@ export const panMs = (overflow) => Math.max(PAN.minMs, Math.round((overflow / PA
 
 /** Whether a name at `phase` (0: start, 1: end) should flip, `sinceFlipMs` after its last flip. */
 export const panDue = (overflow, sinceFlipMs) => overflow > 0 && sinceFlipMs >= panMs(overflow) + PAN.restMs;
+
+// ---- The player's block ------------------------------------------------------------------------
+
+/** Heights of the player's block: compact, expanded with the cover beside the text, expanded with the
+ *  cover as wide as the block, which is its side plus the rows under it, and on a rail. */
+export const HEIGHT = { compact: 66, expanded: 196, bigExtra: 170, rail: 50 };
+
+/** The block's height in px. 0 while nothing is loaded: the block is never hidden, since Herdr starts
+ *  a mod only when its block shows, and a hidden block saved across a restart would never start the
+ *  player that shows it again. A 0px block takes no space and keeps the player running. */
+export function blockPx({ loaded, rail, expanded, big, side }) {
+  if (!loaded) return 0;
+  if (rail) return HEIGHT.rail;
+  if (!expanded) return HEIGHT.compact;
+  return big ? side + HEIGHT.bigExtra : HEIGHT.expanded;
+}

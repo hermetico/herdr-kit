@@ -36,7 +36,8 @@ a square `hover` highlight under the pointer). Compact or expanded, as kept in s
   Short names stay still.
 - Only the Open button opens the track in the Spotify app; the cover and names don't react to
   clicks. Copy link copies its `https://open.spotify.com/track/<id>` link.
-- The block hides itself while Spotify has nothing loaded, and shows again when it does.
+- The block shrinks to 0px while Spotify has nothing loaded, so it takes no space, and grows back
+  when a track loads.
 
 **The status-bar slot**:
 
@@ -62,9 +63,15 @@ a square `hover` highlight under the pointer). Compact or expanded, as kept in s
 - Covers: the reading includes the cover's `artwork url`. Only `https://i.scdn.co/image/<id>` with a
   plain id is accepted; `curl` saves it once as `~/.config/herdr-app/data/spotify-mini/art/<id>.jpg`,
   which `image()` draws.
-- The player's props name its own block (`"block"`): it runs `layout.hide` on that id when no track
-  is loaded, `layout.show` when one is, and `layout.resize` to 50px on a rail, 66px, 196px, or the big cover's side plus 170px. A hidden
-  copy keeps running, so it can show again.
+- The player's props name its own block (`"block"`): it runs `layout.resize` on that id to 0px when
+  no track is loaded, and to 50px on a rail, 66px, 196px, or the big cover's side plus 170px. It
+  compares with the size in `layout()`, which has the saved clicks, so a layout reload is undone.
+- It never hides its block. Herdr starts a mod only when its block shows, and a hide is a saved
+  click, so a block hidden at a restart would never start the player that shows it again. A 0px
+  block counts as shown: its copy starts and keeps running.
+- Older versions hid the block instead. A copy still running when this version is installed shows
+  its block once, on its first fit. A block already hidden at a restart has no copy to do that:
+  `herdr-app do layout.show '{"id":"<block>"}'` once, or the layout's Show, brings it back for good.
 - The buttons send `previous track`, `playpause` and `next track`, then read again at once.
 - The first time, macOS asks whether Herdr may control Spotify. Without that permission the block
   stays empty.
@@ -77,7 +84,7 @@ a square `hover` highlight under the pointer). Compact or expanded, as kept in s
   `{ "id": "spotify-player", "type": "block", "size": { "px": 66 }, "content": { "mod": "spotify-mini", "props": { "mode": "player", "block": "spotify-player" } } }`.
 - Or the slot, in the status row:
   `{ "id": "spotify-mini", "type": "block", "size": { "px": 320 }, "content": { "mod": "spotify-mini" } }`.
-- `herdr`: `exec`, `run` (`layout.show`, `layout.hide`, `layout.resize`), `appHome`, `props`,
+- `herdr`: `exec`, `run` (`layout.show`, `layout.resize`), `layout`, `appHome`, `props`,
   `shared`, `setShared`, `theme`, `window`, `checking`. `gpui-base`: `Slider` and its parts. Programs: `osascript`, `curl`, `open`.
 
 ## Watch out
@@ -87,7 +94,8 @@ a square `hover` highlight under the pointer). Compact or expanded, as kept in s
 - AppleScript has no queue, playlists or search.
 - `image()` draws local files only, hence the cover download. Covers are never deleted; each is
   about 30 KB.
-- Don't start the miniplayer's block hidden: a copy starts the first time its block shows.
+- Don't start the miniplayer's block hidden: a copy starts the first time its block shows. A hide
+  you click stays, and the player stays off until you show it again.
 
 ## Done when
 
