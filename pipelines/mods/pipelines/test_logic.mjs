@@ -9,7 +9,7 @@ import {
   answersFor, ago, argv, branchBlock, chipTip, commandOf, confirmation, deploysTo, describeRun, documents, fieldsOf, formHeight, gitStateArgs, latestOn,
   lineArgs, listArgs, listHeight, listIsCurrent, locateArgs, logLine, missing, parseGitState, parseList, parseLocate, parseStart,
   parseStatus, pillLines, pipelineLine, pipelineRows, quote, runButton, runState, sections, shouldPoll, stateOf, statusArgs,
-  stopLine, tabKey,
+  stopLine, tabKey, webUrl,
 } from "./logic.mjs";
 
 // The shape `<cmd> list --json` prints, with the fields that say what `pipeline` can run and what
@@ -298,5 +298,9 @@ assert.deepEqual([state().ahead, state().behind], [0, 1]);
 g("checkout", "-q", "-b", "AB-2-new");
 assert.equal(state().origin, null);
 assert.match(confirmation(state(), "dev").block, /AB-2-new isn't on origin/);
+
+// A run's browser link: https only.
+assert.equal(webUrl("https://bitbucket.org/acme/shop/pipelines/results/45"), "https://bitbucket.org/acme/shop/pipelines/results/45");
+for (const bad of [null, undefined, "", "/etc/passwd", "file:///tmp/x", "http://example.com", "https://a b", "-a Calculator"]) assert.equal(webUrl(bad), null);
 
 console.log("ok");

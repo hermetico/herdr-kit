@@ -35,7 +35,7 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
   counts as one that deploys to dev.
 - `<cmd> status --json --limit 8 --all-branches`: `{ branch, runs }`, the current branch and the
   latest runs of every branch, newest first. A run has `build_number`, `state`, `result`, `status`,
-  `pipeline`, `branch` and `created_on`.
+  `pipeline`, `branch`, `created_on` and `url`, the run's page on the web.
 - From a click on Run or Deploy: `<cmd> pipeline NAME --var K=V … --yes --no-wait --json`, every
   variable of the form given.
 - A start prints NDJSON: `plan`, a `started` line with `build_number` and `url`, and a
@@ -65,7 +65,8 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
     what can run. A click unfolds them in place, where the rows scroll: each is `dim`, says why on
     hover and can't be clicked.
   - **Latest runs**, of every branch: a lead mark, `#N`, the pipeline, the branch and age in `dim`,
-    a `log` link, and while it runs a stop icon in `ansi1`.
+    a `log` link, a `web` link when the run has an https `url`, and while it runs a stop icon in
+    `ansi1`.
   - Errors from the tool show in `blocked`, one line each.
 - **The form**, a popup of its own size when a pipeline is clicked. A 40px header: `‹ Back` to the
   list, the pipeline's name semibold, and Esc, which closes the popup. Then each variable: its name
@@ -163,3 +164,5 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
   branch origin doesn't have, or a deploy from a branch the tool refuses, the button is `dim` with
   the reason.
 - log and stop each open one tab that runs the tool's command; a second click shows the same tab.
+- web opens the run's page in the browser with `open` on this computer, even for a repo on another
+  machine. Only an https link is passed.

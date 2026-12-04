@@ -275,6 +275,9 @@ export function parseStatus(stdout) {
 export const runState = (r) => (r?.state !== "COMPLETED" ? "running" : r.result === "SUCCESSFUL" ? "done" : r.result === "STOPPED" ? "stopped" : "failed");
 
 /** The newest run on the branch, from runs newest first. */
+/** A run's page for the browser: only an https link, so `open` never gets a path or another scheme. */
+export const webUrl = (url) => (typeof url === "string" && /^https:\/\/[^\s]+$/.test(url) ? url : null);
+
 export const latestOn = (runs, branch) => (runs ?? []).find((r) => branch && r?.branch === branch) ?? null;
 
 /** How long ago an ISO time was: now, 5m, 3h, 2d; empty when it can't tell. */

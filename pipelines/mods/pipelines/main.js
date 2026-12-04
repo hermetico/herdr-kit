@@ -14,7 +14,7 @@ import {
   answersFor, ago, argv, baseName, branchBlock, chipTip, commandOf, confirmation, deploysTo, describeRun, fieldsOf, formHeight, gitStateArgs, latestOn,
   lineArgs, listArgs, listHeight, listIsCurrent, locateArgs, logLine, missing, notesHeight, parseGitState, parseList, parseLocate,
   parseStart, parseStatus, pipelineLine, pipelineRows, repoKey, runButton, runState, sections, shouldPoll, SIZE,
-  stateOf, statusArgs, stopLine, tabKey,
+  stateOf, statusArgs, stopLine, tabKey, webUrl,
 } from "./logic.mjs";
 
 const ICON = "mods/pipelines/icons";
@@ -457,6 +457,9 @@ export default class Pipelines extends View {
       .child(div().id(`log-${i}`).flex_none().px(4).rounded(4).cursor_pointer().text_size(11).text_color(t.muted)
         .hover((s) => s.bg(t.raised).text_color(t.foreground)).tooltip(state === "running" ? "Follow its log in a tab" : "Its log in a tab")
         .on_click((_e, cx) => { cx.stop_propagation?.(); this.log(r); }).child("log"))
+      .when(webUrl(r.url) !== null, (el) => el.child(div().id(`web-${i}`).flex_none().px(4).rounded(4).cursor_pointer().text_size(11).text_color(t.muted)
+        .hover((s) => s.bg(t.raised).text_color(t.foreground)).tooltip("Open it in the browser")
+        .on_click((_e, cx) => { cx.stop_propagation?.(); exec("open", [webUrl(r.url)]).catch(() => {}); }).child("web")))
       .when(state === "running", (el) => el.child(this.icon(`stop-${i}`, "square", "Stop it: asks first, in a tab", t.ansi1, () => this.stopRun(r), t)));
   }
 
