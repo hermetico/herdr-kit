@@ -3,6 +3,7 @@
   "title": "Pipelines",
   "palette": [
     { "title": "Pipelines: run or deploy…", "command": "pipelines.open", "words": "bitbucket ci custom pipeline deploy dev runs" },
-    { "title": "Pipelines: latest log", "command": "pipelines.log", "words": "bitbucket ci log run" }
+    { "title": "Pipelines: latest log", "command": "pipelines.log", "words": "bitbucket ci log run" },
+    { "title": "Pipelines: browse runs", "command": "pipelines.runs", "words": "bitbucket ci history variables deployments" }
   ]
 }

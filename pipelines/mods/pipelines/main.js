@@ -4,7 +4,8 @@
 // custom pipelines with the ones that deploy marked, then a pipeline's form with every variable. The
 // form is the confirmation: only a click on its Run or Deploy starts one run, with --yes --no-wait
 // --json. A run's log and a stop open a tab of their own, where the CLI asks before it stops a run.
-// Nothing starts or stops on its own.
+// Nothing starts or stops on its own. A run unfolds to the variables it was started with, and the
+// runs open in a tab of their own, { role: "runs" }, to browse more of them.
 // The tab bookkeeping, `where()` and the questions view are adapted from tasks/mods/tasks/main.js.
 
 import { View, div, svg } from "gpui-kit";
@@ -14,7 +15,7 @@ import {
   answersFor, ago, argv, baseName, branchBlock, chipTip, commandOf, confirmation, deploysTo, describeRun, fieldsOf, formHeight, gitStateArgs, latestOn,
   lineArgs, listArgs, listHeight, listIsCurrent, locateArgs, logLine, missing, notesHeight, parseGitState, parseList, parseLocate,
   parseStart, parseStatus, pipelineLine, pipelineRows, repoKey, runButton, runState, sections, shouldPoll, SIZE,
-  stateOf, statusArgs, stopLine, tabKey, webUrl,
+  stateOf, statusArgs, stopLine, tabKey, webUrl, keepVars, moreRuns, parseRunVars, RUNS_PAGE, took, varLines, varsArgs, varsKey,
 } from "./logic.mjs";
 
 const ICON = "mods/pipelines/icons";
@@ -23,12 +24,14 @@ const PENDING = "pipelines.pending"; // [{ key, name, before: [tab ids], at }]
 const STATUS = "pipelines.status"; // machine|repo -> { branch, runs, at, error }
 const LIST = "pipelines.list"; // machine|repo -> { pipelines, runner, head, at, error }: kept per HEAD commit
 const ANSWERS = "pipelines.answers"; // machine|repo|pipeline -> { variable: the value given last }
+const VARS = "pipelines.vars"; // machine|repo|run number -> { variable: value }: kept for good, the newest 300
 const POLL_MS = 30000;
 const RUNS = 8;
 const ROW_H = SIZE.row;
 const HEAD_H = SIZE.head;
 const FOOT_H = SIZE.foot;
 const WIDTH = 340;
+const VAR_H = 20;
 // A popup is sized by its content: the root needs its content's exact height, capped at 560px.
 
 const allTabs = () => spaces().flatMap((s) => s.tabs.map((t) => ({ ...t, space: s.id })));
@@ -56,6 +59,9 @@ export default class Pipelines extends View {
     this.opened = typeof props()?.height === "number" ? props().height : null;
     this.given = { git: props()?.git ?? null };
     Object.assign(this, { at: null, repo: null, branch: null, head: null, busy: false, fetching: false, asking: null, unfolded: false });
+    this.unfoldedRuns = new Set();
+    this.vars = {}; // what isn't kept for good: { loading }, { error }, or { vars: null } before a log
+    if (this.role === "runs") return this.initRuns(cx);
     if (checking()) return; // `herdr-app check` renders the empty chip without running the CLI
     this.locate(cx);
     // Looks rest while the window is hidden, covered or minimized.
@@ -71,6 +77,7 @@ export default class Pipelines extends View {
         // "deploy" and "run" are older palette names for the same popup.
         if (c === "open" || c === "deploy" || c === "run") this.openPopup();
         else if (c === "log") this.latestLog();
+        else if (c === "runs") this.openRunsTab();
         cx.notify();
       }
     });
@@ -177,7 +184,7 @@ export default class Pipelines extends View {
     const go = shouldPoll({
       visible: window()?.visible,
       popup: this.role === "list",
-      tabsRunning: Object.keys(this.running()).some((k) => k.startsWith(`${this.key()}|`) && this.stateOfKey(k) === "running"),
+      tabsRunning: Object.keys(this.running()).some((k) => k.startsWith(`${this.key()}|`) && !k.endsWith("|runs") && this.stateOfKey(k) === "running"),
       runsRunning: runs.some((r) => runState(r) === "running"),
     });
     if (go) this.statusNow(cx);
@@ -200,6 +207,80 @@ export default class Pipelines extends View {
         }
       });
     }
+  }
+
+  // ---- the runs tab: more runs, every branch ----
+
+  // The tab is handed its repo and machine: it shows that repo, whatever is focused.
+  initRuns(cx) {
+    Object.assign(this, { limit: RUNS_PAGE, history: null, repo: props()?.repo ?? null });
+    this.at = { machine: props()?.machine ?? null, dir: this.repo };
+    if (checking() || !this.repo) return;
+    this.loadRuns(cx);
+    // Again only while a run still runs and the window shows; Refresh asks at once.
+    cx.timer.every(POLL_MS, (cx) => {
+      if (window()?.visible !== false && (this.history?.runs ?? []).some((r) => runState(r) === "running")) this.loadRuns(cx);
+    });
+  }
+
+  loadRuns(cx) {
+    if (this.fetching) return;
+    this.fetching = true;
+    cx.spawn(async (cx) => {
+      try {
+        this.history = { ...parseStatus((await this.cli(statusArgs(this.cmd, this.limit))).stdout), error: null };
+      } catch (e) {
+        this.history = { ...(this.history ?? { runs: [], runVariables: false }), error: `status: ${firstLine(e)}` };
+      } finally {
+        this.fetching = false;
+        cx.notify();
+      }
+    });
+  }
+
+  // The runs tab for this repo, or the open one shown; the popup closes.
+  openRunsTab() {
+    if (!this.repo) return;
+    const key = tabKey(this.at?.machine, this.repo, "runs");
+    if (this.overlay) closeOverlay(this.overlay);
+    if (this.tabOf(key)) return this.show(key);
+    const name = `runs · ${this.repoName()}`;
+    const before = allTabs().map((t) => t.id);
+    run("tab.new", { name, mod: "pipelines", props: { role: "runs", command: this.cmd, repo: this.repo, machine: this.at?.machine ?? null } });
+    setShared(PENDING, [...(shared(PENDING) ?? []).filter((x) => x.key !== key), { key, name, before, at: Date.now() }]);
+  }
+
+  // ---- a run's variables: read when it unfolds, kept for good once its log has them ----
+
+  runVars(r) {
+    const key = varsKey(this.at?.machine, this.repo, r.build_number);
+    const kept = (shared(VARS) ?? {})[key];
+    return kept !== undefined ? { vars: kept } : this.vars[key];
+  }
+
+  toggleRun(r, cx) {
+    const n = r.build_number;
+    if (this.unfoldedRuns.has(n)) this.unfoldedRuns.delete(n);
+    else { this.unfoldedRuns.add(n); this.fetchVars(r, cx); }
+    cx.notify();
+  }
+
+  // One `status N --variables` per unfold, never on a poll: it reads a step log.
+  fetchVars(r, cx) {
+    const key = varsKey(this.at?.machine, this.repo, r.build_number);
+    if ((shared(VARS) ?? {})[key] !== undefined || this.vars[key]?.loading) return;
+    this.vars[key] = { loading: true };
+    cx.spawn(async (cx) => {
+      try {
+        const vars = parseRunVars((await this.cli(varsArgs(this.cmd, r.build_number))).stdout);
+        if (vars) { setShared(VARS, keepVars(shared(VARS), key, vars)); delete this.vars[key]; }
+        else this.vars[key] = { vars: null };
+      } catch (e) {
+        this.vars[key] = { error: `status: ${firstLine(e)}` };
+      } finally {
+        cx.notify();
+      }
+    });
   }
 
   // ---- tabs: one per action and repo ----
@@ -384,6 +465,7 @@ export default class Pipelines extends View {
 
   render(cx) {
     const t = theme();
+    if (this.role === "runs") return this.runsView(t);
     if (this.role !== "list") return this.bar(t);
     return this.asking ? this.form(t) : this.list(t);
   }
@@ -445,19 +527,41 @@ export default class Pipelines extends View {
     return [head, ...(this.unfolded ? locked.map((p, i) => this.pipelineRow(p, t, `locked-${i}`)) : [])];
   }
 
-  runRow(r, t, i) {
+  // A run's row, and under it its variables while it's unfolded. A run unfolds only when the tool can
+  // give one run's variables; wide, in the runs tab, it also says who started it and how long it took.
+  runRows(r, t, i, canUnfold, wide = false) {
+    const open = canUnfold && this.unfoldedRuns.has(r.build_number);
+    const row = this.runRow(r, t, i, canUnfold, open, wide);
+    return open ? [row, this.varRows(r, t, i, wide)] : [row];
+  }
+
+  runRow(r, t, i, canUnfold = false, open = false, wide = false) {
     const state = runState(r);
     const when = ago(r.created_on);
+    const meta = wide ? [took(r.duration_seconds), r.creator].filter(Boolean).join(" · ") : "";
     return h_flex().id(`run-${i}`).h(ROW_H).flex_none().px(8).gap(6).items_center().rounded(6)
-      .hover((s) => s.bg(t.hover)).tooltip(describeRun(r))
+      .hover((s) => s.bg(t.hover)).tooltip(canUnfold ? `${describeRun(r)}. Click for its variables` : describeRun(r))
+      .when(canUnfold, (el) => el.cursor_pointer().on_click((_e, cx) => this.toggleRun(r, cx))
+        .child(div().w(8).flex_none().text_size(10).text_color(t.dim).child(open ? "▾" : "▸")))
       .child(this.lead(state, t))
       .child(div().flex_none().text_color(t.muted).child(`#${r.build_number}`))
       .child(this.runName(r, t, i))
-      .child(div().flex_none().max_w(90).truncate().text_size(11).text_color(t.dim).child(`${r.branch ?? ""}${when ? ` · ${when}` : ""}`))
+      .when(Boolean(meta), (el) => el.child(div().flex_none().max_w(220).truncate().text_size(11).text_color(t.dim).child(meta)))
+      .child(div().flex_none().max_w(wide ? 320 : 90).truncate().text_size(11).text_color(t.dim).child(`${r.branch ?? ""}${when ? ` · ${when}` : ""}`))
       .child(div().id(`log-${i}`).flex_none().px(4).rounded(4).cursor_pointer().text_size(11).text_color(t.muted)
         .hover((s) => s.bg(t.raised).text_color(t.foreground)).tooltip(state === "running" ? "Follow its log in a tab" : "Its log in a tab")
         .on_click((_e, cx) => { cx.stop_propagation?.(); this.log(r); }).child("log"))
       .when(state === "running", (el) => el.child(this.icon(`stop-${i}`, "square", "Stop it: asks first, in a tab", t.ansi1, () => this.stopRun(r), t)));
+  }
+
+  // An unfolded run's variables, one NAME and value a line, as its step log printed them.
+  varRows(r, t, i, wide) {
+    return v_flex().id(`vars-${i}`).flex_none().pl(38).pr(8).pb(4)
+      .children(varLines(this.runVars(r)).map((l, n) => l.name
+        ? h_flex().id(`var-${i}-${n}`).h(VAR_H).gap(10).items_center().text_size(11.5).tooltip(`${l.name}: ${l.value}`)
+          .child(div().flex_none().w(wide ? 220 : 130).truncate().text_color(t.dim).child(l.name))
+          .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(l.value))
+        : div().id(`var-${i}-${n}`).h(VAR_H).flex().items_center().text_size(11.5).text_color(l.error ? t.blocked : t.dim).child(l.text)));
   }
 
   // The pipeline's name, a link to the run's page in the browser when it has an https url.
@@ -480,7 +584,7 @@ export default class Pipelines extends View {
       ? [section("Pipelines"), ...v.runnable.map((p, i) => this.pipelineRow(p, t, i)), ...this.lockedRows(v.locked, t)]
       : [];
     const runs = [section("Latest runs"), ...(s?.runs?.length
-      ? s.runs.map((r, i) => this.runRow(r, t, i))
+      ? s.runs.flatMap((r, i) => this.runRows(r, t, i, s.runVariables === true))
       : [div().px(8).pt(4).text_size(12).text_color(t.dim).child(s ? "No runs yet." : "Loading…")])];
     // The branch first, as in Bitbucket's dialog: the local checked-out one, which every run uses.
     const branch = h_flex().mt(6).h(ROW_H).flex_none().px(8).gap(8).items_center()
@@ -493,6 +597,7 @@ export default class Pipelines extends View {
         .when(Boolean(this.repo), (el) => el.child(div().min_w(0).truncate().px(6).py(1).rounded(4).text_size(11).bg(t.raised).text_color(t.dim)
           .child(this.repoName())))
         .child(div().flex_1())
+        .when(Boolean(this.repo), (el) => el.child(this.icon("browse", "expand", "More runs in a tab", t.muted, () => this.openRunsTab(), t)))
         .when(Boolean(this.repo), (el) => el.child(this.icon("refresh", "rotate", this.fetching ? "Refreshing…" : "Refresh", t.muted, (cx) => this.refresh(cx, true), t)))
         .child(div().id("close").flex_none().text_size(11).text_color(t.dim).cursor_pointer()
           .on_click(() => this.overlay && closeOverlay(this.overlay)).child("Esc")))
@@ -501,6 +606,31 @@ export default class Pipelines extends View {
         .when(!this.repo, (el) => el.child(div().px(8).pt(10).text_size(12).text_color(t.dim)
           .child("No bitbucket-pipelines.yml in this git repo, or the command isn't installed here.")))
         .when(Boolean(this.repo), (el) => el.children(body)));
+  }
+
+  // The runs tab: the latest runs of every branch, 30 at a time, each unfolding to its variables.
+  runsView(t) {
+    const h = this.history;
+    const runs = h?.runs ?? [];
+    const more = runs.length >= this.limit && this.limit < 100;
+    const note = (text, color = t.dim) => div().px(8).pt(8).text_size(12).text_color(color).child(text);
+    return v_flex().size_full().bg(t.background).text_size(13)
+      .child(h_flex().px(14).h(HEAD_H).flex_none().gap(8).items_center().border_b(1).border_color(t.border)
+        .child(div().flex_none().font_semibold().text_color(t.foreground).child("Runs"))
+        .when(Boolean(this.repo), (el) => el.child(div().min_w(0).truncate().px(6).py(1).rounded(4).text_size(11).bg(t.raised).text_color(t.dim).child(this.repoName())))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(runs.length ? `latest ${runs.length}, every branch` : ""))
+        .child(div().flex_1())
+        .child(this.icon("refresh", "rotate", this.fetching ? "Refreshing…" : "Refresh", t.muted, (cx) => this.loadRuns(cx), t)))
+      .child(v_flex().id("runs").flex_1().min_h(0).w_full().px(8).py(6).overflow_y_scrollbar()
+        .when(!this.repo, (el) => el.child(note("No repo: open it from the Pipelines popup.")))
+        .when(Boolean(h?.error), (el) => el.child(note(h?.error ?? "", t.blocked)))
+        .when(Boolean(this.repo) && !h, (el) => el.child(note("Loading…")))
+        .when(Boolean(h) && !runs.length && !h?.error, (el) => el.child(note("No runs yet.")))
+        .children(runs.flatMap((r, i) => this.runRows(r, t, i, h?.runVariables === true, true)))
+        .when(more, (el) => el.child(div().id("more").mx(8).mt(6).h(ROW_H).flex_none().flex().items_center().justify_center().rounded(6)
+          .cursor_pointer().text_size(12).text_color(t.muted).bg(t.raised).hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => { this.limit = moreRuns(this.limit); this.loadRuns(cx); })
+          .child(this.fetching ? "Loading…" : `${moreRuns(this.limit) - this.limit} more`))));
   }
 
   // The lines above a start button: what the click confirms, its warnings, and an error.

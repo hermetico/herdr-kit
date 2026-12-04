@@ -9,7 +9,7 @@ import {
   answersFor, ago, argv, branchBlock, chipTip, commandOf, confirmation, deploysTo, describeRun, documents, fieldsOf, formHeight, gitStateArgs, latestOn,
   lineArgs, listArgs, listHeight, listIsCurrent, locateArgs, logLine, missing, parseGitState, parseList, parseLocate, parseStart,
   parseStatus, pillLines, pipelineLine, pipelineRows, quote, runButton, runState, sections, shouldPoll, stateOf, statusArgs,
-  stopLine, tabKey, webUrl,
+  stopLine, tabKey, webUrl, PATH_LINE, keepVars, moreRuns, parseRunVars, varLines, varsArgs, varsKey, took,
 } from "./logic.mjs";
 
 // The shape `<cmd> list --json` prints, with the fields that say what `pipeline` can run and what
@@ -302,5 +302,28 @@ assert.match(confirmation(state(), "dev").block, /AB-2-new isn't on origin/);
 // A run's browser link: https only.
 assert.equal(webUrl("https://bitbucket.org/acme/shop/pipelines/results/45"), "https://bitbucket.org/acme/shop/pipelines/results/45");
 for (const bad of [null, undefined, "", "/etc/passwd", "file:///tmp/x", "http://example.com", "https://a b", "-a Calculator"]) assert.equal(webUrl(bad), null);
+
+// A run's variables, on unfold.
+assert.equal(parseStatus('{"branch":"dev","runs":[]}').runVariables, false);
+assert.equal(parseStatus('{"branch":"dev","runs":[],"run_variables":true}').runVariables, true);
+assert.deepEqual(varsArgs("deploy", 12), ["-c", `${PATH_LINE}; deploy status 12 --variables --json`]);
+assert.deepEqual(varsArgs("deploy", "1; rm x"), ["-c", `${PATH_LINE}; deploy status NaN --variables --json`]);
+assert.deepEqual(parseRunVars('{"run":{"build_number":12,"variables":{"MODE":"fast","LEVEL":2}}}'), { MODE: "fast", LEVEL: "2" });
+assert.deepEqual(parseRunVars('{"run":{"variables":{}}}'), {});
+assert.equal(parseRunVars('{"run":{"variables":null}}'), null);
+assert.equal(parseRunVars('{"run":{}}'), null);
+assert.equal(varsKey(null, "/r", 7), "|/r|7");
+let kept = {};
+for (let n = 1; n <= 4; n++) kept = keepVars(kept, `k${n}`, { N: String(n) }, 3);
+assert.deepEqual(Object.keys(kept), ["k2", "k3", "k4"]);
+assert.deepEqual(Object.keys(keepVars(kept, "k2", {}, 3)), ["k3", "k4", "k2"]);
+assert.deepEqual(varLines({ loading: true }), [{ text: "Reading its log…" }]);
+assert.deepEqual(varLines({ error: "status: boom" }), [{ text: "status: boom", error: true }]);
+assert.deepEqual(varLines({ vars: null }), [{ text: "Not known yet: its first step has no log." }]);
+assert.deepEqual(varLines({ vars: {} }), [{ text: "No variables." }]);
+assert.deepEqual(varLines({ vars: { MODE: "fast" } }), [{ name: "MODE", value: "fast" }]);
+assert.throws(() => parseRunVars('{"error":{"code":"bitbucket","message":"No run #9."}}'), /No run #9/);
+assert.deepEqual([took(42), took(593), took(3900), took(null), took(undefined)], ["42s", "9m 53s", "1h 5m", "", ""]);
+assert.deepEqual([moreRuns(30), moreRuns(90), moreRuns(100)], [60, 100, 100]);
 
 console.log("ok");

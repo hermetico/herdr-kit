@@ -268,8 +268,60 @@ export const runButton = ({ busy, lacking, deploys = false, blocked = null }) =>
 
 export function parseStatus(stdout) {
   const data = JSON.parse(String(stdout ?? ""));
-  return { branch: data?.branch ?? null, runs: Array.isArray(data?.runs) ? data.runs : [] };
+  // runVariables: the tool gives one run's variables, so a run can unfold to show them. Older tools
+  // don't say so, and their runs don't unfold.
+  return { branch: data?.branch ?? null, runs: Array.isArray(data?.runs) ? data.runs : [], runVariables: data?.run_variables === true };
 }
+
+// ---- a run's variables: `<cmd> status N --variables --json` -----------------------------------
+
+/** One run with the variables it was started with, read by the tool from a step log. Asked for when
+ *  a run unfolds, never on a poll: that is a log read per run. */
+export const varsArgs = (cmd, n) => shArgs(cmd, `status ${Number(n)} --variables --json`);
+
+/** The run's variables as strings, or null while its first step has no log yet. A finished run's never
+ *  change, so an object is kept for good. */
+export function parseRunVars(stdout) {
+  const data = JSON.parse(String(stdout ?? ""));
+  if (data?.error) throw new Error(String(data.error.message ?? data.error.code ?? "failed"));
+  const v = data?.run?.variables;
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [String(k), String(x ?? "")]));
+}
+
+export const varsKey = (machine, repo, n) => `${machine ?? ""}|${repo}|${Number(n)}`;
+
+/** Adds one kept answer, dropping the oldest past `max`, so the shared state doesn't grow for ever. */
+export function keepVars(kept, key, vars, max = 300) {
+  const next = { ...(kept ?? {}) };
+  delete next[key];
+  next[key] = vars;
+  const keys = Object.keys(next);
+  for (const old of keys.slice(0, Math.max(0, keys.length - max))) delete next[old];
+  return next;
+}
+
+/** The lines an unfolded run shows: each NAME and value, or one line saying why there are none. */
+export function varLines(entry) {
+  if (!entry || entry.loading) return [{ text: "Reading its log…" }];
+  if (entry.error) return [{ text: entry.error, error: true }];
+  if (entry.vars === null) return [{ text: "Not known yet: its first step has no log." }];
+  const pairs = Object.entries(entry.vars ?? {});
+  return pairs.length ? pairs.map(([name, value]) => ({ name, value })) : [{ text: "No variables." }];
+}
+
+/** How long a run took: 42s, 9m 53s, 1h 5m; empty when unknown. */
+export function took(seconds) {
+  const s = Math.round(Number(seconds));
+  if (!Number.isFinite(s) || seconds === null || s < 0) return "";
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+/** More runs for the runs tab, 30 at a time, up to the tool's 100. */
+export const RUNS_PAGE = 30;
+export const moreRuns = (limit) => Math.min(100, limit + RUNS_PAGE);
 
 /** A run's state for its marks: running, done, stopped or failed. */
 export const runState = (r) => (r?.state !== "COMPLETED" ? "running" : r.result === "SUCCESSFUL" ? "done" : r.result === "STOPPED" ? "stopped" : "failed");

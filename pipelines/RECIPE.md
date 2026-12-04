@@ -35,7 +35,12 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
   counts as one that deploys to dev.
 - `<cmd> status --json --limit 8 --all-branches`: `{ branch, runs }`, the current branch and the
   latest runs of every branch, newest first. A run has `build_number`, `state`, `result`, `status`,
-  `pipeline`, `branch`, `created_on` and `url`, the run's page on the web.
+  `pipeline`, `branch`, `created_on` and `url`, the run's page on the web. Newer tools add
+  `run_variables: true`, which says the next command works; without it no run unfolds.
+- When a run unfolds: `<cmd> status N --variables --json`, `{ run }` with `variables`, an object
+  of names and values as the run's step log printed them, `{}` for a run without any, or null while
+  its first step has no log yet. Bitbucket's API doesn't give a run's variables, so the tool reads
+  the "Pipeline variables:" section Bitbucket writes at the top of every step log.
 - From a click on Run or Deploy: `<cmd> pipeline NAME --var K=V … --yes --no-wait --json`, every
   variable of the form given.
 - A start prints NDJSON: `plan`, a `started` line with `build_number` and `url`, and a
@@ -54,7 +59,8 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
   has its content's exact height, added up from 40px headers, 28px rows and section titles and 8px
   below, capped at 560px; past that the rows scroll. Until the runs and the list for this commit are
   kept, it can't know that height, so it opens at the 560px cap and fills in.
-  - A 40px header: "Pipelines" semibold, the repo as a chip on `raised`, a refresh icon and Esc.
+  - A 40px header: "Pipelines" semibold, the repo as a chip on `raised`, an expand icon that opens
+    the runs tab, a refresh icon and Esc.
   - **Branch**, a 28px row 6px below: "Branch" in `dim` and the local checked-out branch on
     `raised`, the one every run uses.
   - **Pipelines**: every custom pipeline of the file, named exactly as there, 28px rows. The
@@ -66,7 +72,11 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
     hover and can't be clicked.
   - **Latest runs**, of every branch: a lead mark, `#N`, the pipeline, the branch and age in `dim`,
     a `log` link, and while it runs a stop icon in `ansi1`. The pipeline's name is a link to the
-    run's page when the run has an https `url`, underlined on hover.
+    run's page when the run has an https `url`, underlined on hover. With a tool that gives a
+    run's variables, a `▸` in `dim` leads each row, and a click on the row unfolds it: under it,
+    20px lines of each variable's name in `dim` and value in `foreground`, the whole pair on hover.
+    "Reading its log…" while it's asked for, "No variables." for a run without any, the tool's
+    message in `blocked`. The popup keeps its height and the rows scroll.
   - Errors from the tool show in `blocked`, one line each.
 - **The form**, a popup of its own size when a pipeline is clicked. A 40px header: `‹ Back` to the
   list, the pipeline's name semibold, and Esc, which closes the popup. Then each variable: its name
@@ -116,19 +126,35 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
   that tab. The tab runs `sh -c`:
   title the terminal `▶ name`, run the tool, then title it `✔ name` or `✖ name`, print the result and
   wait for Enter before the tab closes. States come from those titles, as in tasks.
+- **A run's variables** are asked for when it unfolds, one `status N --variables` call, never on a
+  poll: each is a log read. Once the log has them they never change, so they are kept for good per
+  machine, repo and run number in shared state `pipelines.vars`, the newest 300. A run whose first
+  step has no log yet is asked again the next time it unfolds. Values show as the log printed them:
+  Bitbucket never prints a secured variable's value there, and the protected values the tool
+  refuses to start with aren't secrets, so nothing is masked.
+- **The runs tab**, from the popup's expand icon or the palette's "Pipelines: browse runs": a tab
+  of the space shown, named `runs · REPO`, whose only pane is the mod with `{ role: "runs", repo,
+  machine, command }`. It shows that repo whatever is focused. A 40px header with "Runs", the repo,
+  how many runs and a refresh icon, then the latest 30 runs of every branch on `background`, as
+  wide rows that also say how long each run took and who started it, and unfold the same way. A
+  "30 more" row at the bottom asks for 30 more, up to the tool's 100. It asks again every 30 s only
+  while a run still runs and the window shows. A second open shows the same tab.
+  A tab rather than a bigger popup or a dialog: an overlay keeps the size it opened with, while
+  the tab follows the window, can sit beside a terminal and stays open while you work.
 - **Answers** are kept per machine, repo and pipeline in shared state `pipelines.answers`, and each
   form starts from them where they're still allowed, else from the defaults. Values are shell-quoted.
 - **Props:** `command`, above. `ask: NAME`, such as from a key binding with
   `tab.new {mod: "pipelines", props: {role: "list", ask: "Run Tests"}}`, opens that pipeline's form
   once the list for this commit is there, as a click on it would; Run and Deploy still need a click.
-- **Palette:** "Pipelines: run or deploy…" opens the popup, and "Pipelines: latest log" opens the
-  newest run's log tab. The older commands `pipelines.run` and `pipelines.deploy` open the popup too. They reach the bar copy through `nextCommand()`, so the chip must be in the layout.
+- **Palette:** "Pipelines: run or deploy…" opens the popup, "Pipelines: latest log" opens the
+  newest run's log tab, and "Pipelines: browse runs" the runs tab. The older commands `pipelines.run` and `pipelines.deploy` open the popup too. They reach the bar copy through `nextCommand()`, so the chip must be in the layout.
 
 ## Built from
 
-- `mods/pipelines/`: `main.js`, the view in two roles by `props().role`; `logic.mjs`, pure: the repo
+- `mods/pipelines/`: `main.js`, the view in three roles by `props().role`: the chip, the popup and
+  the runs tab; `logic.mjs`, pure: the repo
   lookup script, parsing the tool's JSON, the form's fields, the command lines and the tab script;
-  `test_logic.mjs`; `mod.json` with the two palette entries; and four stroke icons in `icons/`.
+  `test_logic.mjs`; `mod.json` with the three palette entries; and five stroke icons in `icons/`.
   The tab bookkeeping, the lookup of the focused folder, the questions view and the tab script are
   adapted from tasks, copied rather than imported, so each mod stands alone.
 - Placed as a block in the layout's status row, next to tasks, as shown above.
@@ -164,5 +190,8 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
   branch origin doesn't have, or a deploy from a branch the tool refuses, the button is `dim` with
   the reason.
 - log and stop each open one tab that runs the tool's command; a second click shows the same tab.
+- With a tool that says `run_variables`, a click on a run unfolds it to its variables, asked for
+  once; with an older tool the rows have no `▸` and don't unfold. The expand icon opens the runs
+  tab with 30 runs, and "30 more" shows 60.
 - Clicking a run's name opens its page in the browser with `open` on this computer, even for a
   repo on another machine. Only an https link is passed.
