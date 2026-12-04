@@ -65,7 +65,7 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
     what can run. A click unfolds them in place, where the rows scroll: each is `dim`, says why on
     hover and can't be clicked.
   - **Latest runs**, of every branch: a lead mark, `#N`, the pipeline, the branch and age in `dim`,
-    a `log` link, a `web` link when the run has an https `url`, and while it runs a stop icon in
+    a `log` link, a `link` when the run has an https `url`, and while it runs a stop icon in
     `ansi1`.
   - Errors from the tool show in `blocked`, one line each.
 - **The form**, a popup of its own size when a pipeline is clicked. A 40px header: `‹ Back` to the
@@ -164,5 +164,5 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
   branch origin doesn't have, or a deploy from a branch the tool refuses, the button is `dim` with
   the reason.
 - log and stop each open one tab that runs the tool's command; a second click shows the same tab.
-- web opens the run's page in the browser with `open` on this computer, even for a repo on another
+- link opens the run's page in the browser with `open` on this computer, even for a repo on another
   machine. Only an https link is passed.

@@ -457,9 +457,9 @@ export default class Pipelines extends View {
       .child(div().id(`log-${i}`).flex_none().px(4).rounded(4).cursor_pointer().text_size(11).text_color(t.muted)
         .hover((s) => s.bg(t.raised).text_color(t.foreground)).tooltip(state === "running" ? "Follow its log in a tab" : "Its log in a tab")
         .on_click((_e, cx) => { cx.stop_propagation?.(); this.log(r); }).child("log"))
-      .when(webUrl(r.url) !== null, (el) => el.child(div().id(`web-${i}`).flex_none().px(4).rounded(4).cursor_pointer().text_size(11).text_color(t.muted)
+      .when(webUrl(r.url) !== null, (el) => el.child(div().id(`link-${i}`).flex_none().px(4).rounded(4).cursor_pointer().text_size(11).text_color(t.muted)
         .hover((s) => s.bg(t.raised).text_color(t.foreground)).tooltip("Open it in the browser")
-        .on_click((_e, cx) => { cx.stop_propagation?.(); exec("open", [webUrl(r.url)]).catch(() => {}); }).child("web")))
+        .on_click((_e, cx) => { cx.stop_propagation?.(); exec("open", [webUrl(r.url)]).catch(() => {}); }).child("link")))
       .when(state === "running", (el) => el.child(this.icon(`stop-${i}`, "square", "Stop it: asks first, in a tab", t.ansi1, () => this.stopRun(r), t)));
   }
 
