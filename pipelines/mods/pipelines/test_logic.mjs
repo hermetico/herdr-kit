@@ -9,7 +9,7 @@ import {
   answersFor, ago, argv, branchBlock, chipTip, commandOf, confirmation, deploysTo, describeRun, documents, fieldsOf, formHeight, gitStateArgs, latestOn,
   lineArgs, listArgs, listHeight, listIsCurrent, locateArgs, logLine, missing, parseGitState, parseList, parseLocate, parseStart,
   parseStatus, pillLines, pipelineLine, pipelineRows, quote, runButton, runState, sections, shouldPoll, stateOf, statusArgs,
-  stopLine, tabKey, webUrl, PATH_LINE, keepVars, moreRuns, parseRunVars, varLines, varsArgs, varsKey, took,
+  stopLine, tabKey, webUrl, PATH_LINE, MAX_RUNS, multiFor, pick, runKey, runLabel, runNotes, runRoom, runsOf, valuesOf, keepVars, moreRuns, parseRunVars, varLines, varsArgs, varsKey, took,
 } from "./logic.mjs";
 
 // The shape `<cmd> list --json` prints, with the fields that say what `pipeline` can run and what
@@ -168,6 +168,79 @@ const devFields = fieldsOf(list.pipelines[0]);
 assert.deepEqual(devFields.map((f) => [f.name, f.default]), [["LOCATION", "cloud"], ["VERSION", "v1"], ["MODEL", "alpha"], ["ENCRYPTION", "off"]]);
 assert.equal(pipelineLine(cmd, "1.1-deploy-dev", devFields, { ...answersFor(devFields), VERSION: "v2", MODEL: "gamma" }),
   "deploy pipeline '1.1-deploy-dev' --var 'LOCATION=cloud' --var 'VERSION=v2' --var 'MODEL=gamma' --var 'ENCRYPTION=off' --yes --no-wait --json");
+
+// ---- several values: one run per value ----
+// A test pipeline's pills take several values; a pipeline that deploys keeps one.
+assert.deepEqual(list.pipelines.map(multiFor), [false, false, true]);
+const suite = fieldsOf({ variables: [
+  { name: "REGION", default: "north", allowed_values: ["north", "south", "east"] },
+  { name: "SIZE", default: "s", allowed_values: ["s", "m"] },
+  { name: "NOTE" },
+] });
+// A click adds a value, a second click takes it out again, and the last one stays.
+let region = "north";
+region = pick(suite[0], region, "east", true);
+assert.deepEqual(region, ["north", "east"]);
+region = pick(suite[0], region, "south", true);
+assert.deepEqual(region, ["north", "south", "east"]); // in the pills' order, not the clicks'
+region = pick(suite[0], region, "north", true);
+region = pick(suite[0], region, "east", true);
+assert.equal(region, "south"); // one value is a plain string again, as kept before
+assert.equal(pick(suite[0], region, "south", true), "south");
+// Where several aren't allowed, a click replaces the value, as before.
+assert.equal(pick(suite[0], "north", "east", false), "east");
+assert.deepEqual(valuesOf(["a", " ", "a", "b"]), ["a", "b"]);
+assert.deepEqual(valuesOf(""), []);
+
+// Kept answers: an older single value loads; several load where allowed, else only the first.
+assert.deepEqual(answersFor(suite, { REGION: "south" }, true), { REGION: "south", SIZE: "s", NOTE: "" });
+assert.deepEqual(answersFor(suite, { REGION: ["east", "gone", "north"] }, true).REGION, ["north", "east"]);
+assert.equal(answersFor(suite, { REGION: ["east", "north"] }, false).REGION, "east");
+assert.equal(answersFor(suite, { REGION: ["gone"] }, true).REGION, "north");
+assert.equal(answersFor(suite, { NOTE: ["x", "y"] }, true).NOTE, "x"); // a text box holds one value
+assert.deepEqual(missing(fields, { ENV: ["dev", "qa"], NOTE: "x" }), []);
+assert.deepEqual(missing(fields, { ENV: [], NOTE: "x" }), ["ENV"]);
+
+// One run per value, and per combination when two variables have several, in the pills' order.
+const two = { REGION: ["north", "east"], SIZE: "s", NOTE: "" };
+assert.deepEqual(runsOf(suite, two), [{ REGION: "north", SIZE: "s", NOTE: "" }, { REGION: "east", SIZE: "s", NOTE: "" }]);
+assert.equal(runsOf(suite, { REGION: "north", SIZE: "s" }).length, 1);
+const four = runsOf(suite, { REGION: ["north", "east"], SIZE: ["s", "m"] });
+assert.deepEqual(four.map((r) => runLabel(suite, four, r)), ["REGION=north, SIZE=s", "REGION=north, SIZE=m", "REGION=east, SIZE=s", "REGION=east, SIZE=m"]);
+assert.equal(MAX_RUNS, 4);
+assert.equal(runsOf(suite, { REGION: ["north", "south", "east"], SIZE: ["s", "m"] }).length, 6);
+// Each run is its own call with one value per variable; several values are never joined into one.
+assert.deepEqual(runsOf(suite, two).map((r) => pipelineLine(cmd, "Suite", suite, r)), [
+  "deploy pipeline 'Suite' --var 'REGION=north' --var 'SIZE=s' --yes --no-wait --json",
+  "deploy pipeline 'Suite' --var 'REGION=east' --var 'SIZE=s' --yes --no-wait --json",
+]);
+assert.throws(() => pipelineLine(cmd, "Suite", suite, two), /REGION has several values/);
+assert.equal(runKey({ B: "1", A: "2" }), runKey({ A: "2", B: "1" }));
+
+// The lines above the button: room for two kept where several can be picked, so the form doesn't
+// shift; a hint with one run; one line per run with several; one line when there are too many.
+assert.equal(runRoom(suite, true), 2);
+assert.equal(runRoom(suite, false), 0);
+assert.equal(runRoom(fields.slice(1), true), 0); // no pills: nothing to pick several of
+assert.deepEqual(runNotes(suite, false, runsOf(suite, { REGION: "north" })), { lines: [], count: 0 });
+assert.deepEqual(runNotes(suite, true, runsOf(suite, { REGION: "north" })).count, 2);
+assert.equal(runNotes(suite, true, runsOf(suite, { REGION: "north" })).lines[0].hint, true);
+assert.deepEqual(runNotes(suite, true, runsOf(suite, two)).lines.map((l) => l.text), ["Run 1: REGION=north", "Run 2: REGION=east"]);
+assert.equal(runNotes(suite, true, four).count, 4);
+assert.deepEqual(runNotes(suite, true, runsOf(suite, { REGION: ["north", "south", "east"], SIZE: ["s", "m"] })),
+  { lines: [{ text: "6 runs: one click starts up to 4", blocked: true }], count: 2 });
+// After a click: which started, with its number, and which didn't, with the tool's message.
+const [r1, r2] = runsOf(suite, two);
+const outcomes = { [runKey(r1)]: { ok: true, numbers: [46], error: null }, [runKey(r2)]: { ok: false, numbers: [], error: "Refused" } };
+assert.deepEqual(runNotes(suite, true, runsOf(suite, two), outcomes).lines,
+  [{ text: "✔ REGION=north: started #46", done: true }, { text: "✖ REGION=east: Refused", blocked: true }]);
+
+// The button counts its runs, and refuses past the cap.
+assert.deepEqual(runButton({ busy: false, lacking: [], runs: 2 }), { label: "Run 2", enabled: true });
+assert.deepEqual(runButton({ busy: false, lacking: [], runs: 4 }), { label: "Run 4", enabled: true });
+assert.deepEqual(runButton({ busy: false, lacking: [], runs: 6 }), { label: "Run 6", enabled: false });
+assert.deepEqual(runButton({ busy: true, lacking: [], runs: 2, step: 1 }), { label: "Starting 1 of 2…", enabled: false });
+assert.deepEqual(runButton({ busy: false, lacking: [], runs: 0 }), { label: "Run", enabled: false });
 
 // What the click confirms, from fixture git states.
 const A = "a".repeat(40), B = "b".repeat(40);

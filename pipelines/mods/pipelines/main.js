@@ -2,8 +2,8 @@
 // In a status-bar block it shows a chip marked with the latest run on the current branch.
 // Opened with { role: "list" } it is the popup, like Bitbucket's "Run pipeline" dialog: the branch, the
 // custom pipelines with the ones that deploy marked, then a pipeline's form with every variable. The
-// form is the confirmation: only a click on its Run or Deploy starts one run, with --yes --no-wait
-// --json. A run's log and a stop open a tab of their own, where the CLI asks before it stops a run.
+// form is the confirmation: only a click on its Run or Deploy starts runs, one per value picked, each
+// with --yes --no-wait --json. A run's log and a stop open a tab of their own, where the CLI asks before it stops a run.
 // Nothing starts or stops on its own. A run unfolds to the variables it was started with, and the
 // runs open in a tab of their own, { role: "runs" }, to browse more of them.
 // The tab bookkeeping, `where()` and the questions view are adapted from tasks/mods/tasks/main.js.
@@ -14,7 +14,7 @@ import { checking, closeOverlay, exec, focused, nextCommand, openOverlay, panes,
 import {
   answersFor, ago, argv, baseName, branchBlock, chipTip, commandOf, confirmation, deploysTo, describeRun, fieldsOf, formHeight, gitStateArgs, latestOn,
   lineArgs, listArgs, listHeight, listIsCurrent, locateArgs, logLine, missing, notesHeight, parseGitState, parseList, parseLocate,
-  parseStart, parseStatus, pipelineLine, pipelineRows, repoKey, runButton, runState, sections, shouldPoll, SIZE,
+  MAX_RUNS, multiFor, parseStart, parseStatus, pick, pipelineLine, pipelineRows, runKey, runNotes, runsOf, valuesOf, repoKey, runButton, runState, sections, shouldPoll, SIZE,
   stateOf, statusArgs, stopLine, tabKey, webUrl, keepVars, moreRuns, parseRunVars, RUNS_PAGE, took, varLines, varsArgs, varsKey,
 } from "./logic.mjs";
 
@@ -23,7 +23,7 @@ const RUNNING = "pipelines.running"; // tab key -> { tab, space, name }
 const PENDING = "pipelines.pending"; // [{ key, name, before: [tab ids], at }]
 const STATUS = "pipelines.status"; // machine|repo -> { branch, runs, at, error }
 const LIST = "pipelines.list"; // machine|repo -> { pipelines, runner, head, at, error }: kept per HEAD commit
-const ANSWERS = "pipelines.answers"; // machine|repo|pipeline -> { variable: the value given last }
+const ANSWERS = "pipelines.answers"; // machine|repo|pipeline -> { variable: the value or values given last }
 const VARS = "pipelines.vars"; // machine|repo|run number -> { variable: value }: kept for good, the newest 300
 const POLL_MS = 30000;
 const RUNS = 8;
@@ -366,31 +366,56 @@ export default class Pipelines extends View {
   // origin doesn't have.
   blocked(view) { return branchBlock(view.p?.branch_refusal, this.branch) || view.git?.block || null; }
 
-  // The lines above the button: the commit line, its warnings, what blocks it and an error.
-  noteCount(view) { return 1 + (view.git?.warnings?.length ?? 0) + (this.blocked(view) ? 1 : 0) + (view.error ? 1 : 0); }
+  // The answers a pipeline's form starts from: the ones kept for it, where still allowed.
+  savedAnswers(p, fields) { return answersFor(fields, (shared(ANSWERS) ?? {})[`${this.key()}|${p.name}`], multiFor(p)); }
 
-  // A click on Run or Deploy: the CLI with --yes --no-wait --json, once at a time. Success goes back
-  // to the list with fresh runs; a failure stays, with the CLI's message.
-  start(view, line, cx) {
+  // The runs' lines above the button: one per run when there are several, else the hint.
+  runLines(view) {
+    const fields = view.fields ?? fieldsOf(view.p);
+    const answers = view.fields ? this.current() : this.savedAnswers(view.p, fields);
+    return runNotes(fields, multiFor(view.p), runsOf(fields, answers), view.outcomes ?? {});
+  }
+
+  // The lines above the button: the commit line, its warnings, the runs, what blocks it and an error.
+  noteCount(view) {
+    return 1 + (view.git?.warnings?.length ?? 0) + this.runLines(view).count + (this.blocked(view) ? 1 : 0) + (view.error ? 1 : 0);
+  }
+
+  // A click on Run or Deploy: the CLI with --yes --no-wait --json for each run, one after another, so
+  // two starts never fetch in the same repo at once. Each run's outcome is kept by its values. When
+  // all started, back to the list with fresh runs; else the form stays with what started and what
+  // didn't, and a second click starts only the ones that didn't. Nothing is retried on its own.
+  start(view, runs, cx) {
     if (view.busy) return;
-    Object.assign(view, { busy: true, error: null });
+    Object.assign(view, { busy: true, error: null, step: 0, total: runs.length });
     cx.notify();
     cx.spawn(async (cx) => {
-      try {
-        const r = await exec("sh", lineArgs(line), { cwd: this.repo, on: this.at?.machine, timeout: 300000 });
-        const out = parseStart(r);
-        if (out.ok) {
-          this.backToList(cx);
-          this.statusNow(cx);
-        } else {
-          view.error = out.error;
-        }
-      } catch (e) {
-        view.error = firstLine(e);
-      } finally {
-        view.busy = false;
+      let failed = 0, last = null;
+      for (const run of runs) {
+        view.step++;
         cx.notify();
+        let out;
+        try {
+          const r = await exec("sh", lineArgs(pipelineLine(this.cmd, view.p.name, view.fields, run)), { cwd: this.repo, on: this.at?.machine, timeout: 300000 });
+          out = parseStart(r);
+        } catch (e) {
+          out = { ok: false, started: [], error: firstLine(e) };
+        }
+        view.outcomes = { ...view.outcomes, [runKey(run)]: { ok: out.ok, numbers: out.started.map((s) => s.build_number).filter((n) => n != null), error: out.error } };
+        if (!out.ok) { failed++; last = out.error; }
       }
+      view.busy = false;
+      if (!failed) {
+        this.backToList(cx);
+      } else if (runs.length === 1 && Object.keys(view.outcomes).length === 1) {
+        view.error = last; // one run, as before: its message alone
+        view.outcomes = {};
+      } else {
+        const ok = Object.values(view.outcomes).filter((o) => o.ok).length;
+        view.error = ok ? `${ok} started, ${failed} didn't. A click starts only the ones that didn't.` : "None started.";
+      }
+      if (failed < runs.length) this.statusNow(cx);
+      cx.notify();
     });
   }
 
@@ -412,11 +437,11 @@ export default class Pipelines extends View {
   // The form for a pipeline: its variables as pills or text boxes, from the answers given last.
   form0(p, cx) {
     const fields = fieldsOf(p);
-    const answers = answersFor(fields, (shared(ANSWERS) ?? {})[`${this.key()}|${p.name}`]);
+    const answers = this.savedAnswers(p, fields);
     const boxes = {};
     // Enter in a box doesn't start: only a click on Run does.
     for (const f of fields.filter((f) => !f.options)) boxes[f.name] = InputState.new({ value: answers[f.name], placeholder: f.default ?? "required" });
-    this.asking = { p, env: deploysTo(p), fields, answers, boxes, busy: false, error: null, git: this.given.git };
+    this.asking = { p, env: deploysTo(p), multi: multiFor(p), fields, answers, boxes, busy: false, error: null, outcomes: {}, git: this.given.git };
     if (!this.asking.git) this.readGitState(this.asking, cx);
     const first = Object.values(boxes)[0];
     if (first) { first.focus(); cx.timer.after(100, () => first.focus()); }
@@ -430,14 +455,18 @@ export default class Pipelines extends View {
     return answers;
   }
 
-  // Run or Deploy: starts one run of the pipeline with the answers, and keeps them for next time.
+  // The runs a click would start: one per value picked, without the ones this form already started.
+  todo(a) { return runsOf(a.fields, this.current()).filter((r) => !a.outcomes[runKey(r)]?.ok); }
+
+  // Run or Deploy: starts the runs the answers ask for, and keeps the answers for next time.
   go(cx) {
     const a = this.asking;
     if (!a || a.busy || this.blocked(a)) return;
     const answers = this.current();
-    if (missing(a.fields, answers).length) return;
+    const runs = this.todo(a);
+    if (missing(a.fields, answers).length || !runs.length || runsOf(a.fields, answers).length > MAX_RUNS) return;
     setShared(ANSWERS, { ...(shared(ANSWERS) ?? {}), [`${this.key()}|${a.p.name}`]: answers });
-    this.start(a, pipelineLine(this.cmd, a.p.name, a.fields, answers), cx);
+    this.start(a, runs, cx);
   }
 
   // Back from the form: the list, in a popup of the list's size again.
@@ -639,6 +668,7 @@ export default class Pipelines extends View {
     return v_flex().flex_none().px(14).pt(8)
       .child(line("confirm", view.git?.text ?? "Reading the branch…", t.muted))
       .children((view.git?.warnings ?? []).map((w, n) => line(`warn-${n}`, `⚠ ${w}`, t.ansi3)))
+      .children(this.runLines(view).lines.map((l, n) => line(`run-${n}`, l.text, l.blocked ? t.blocked : l.done ? t.ansi2 : l.hint ? t.dim : t.muted)))
       .when(Boolean(this.blocked(view)), (el) => el.child(line("block", this.blocked(view), t.blocked)))
       .when(Boolean(view.error), (el) => el.child(line("start-error", view.error, t.blocked)));
   }
@@ -669,11 +699,13 @@ export default class Pipelines extends View {
     const a = this.asking;
     const height = this.height();
     const lacking = missing(a.fields, this.current());
+    const all = runsOf(a.fields, this.current()).length;
     const notesH = notesHeight(this.noteCount(a));
     const question = (f) => v_flex().gap(5).flex_none()
       .child(div().text_size(11.5).text_color(t.dim).child(`${f.name}${f.description ? `: ${f.description}` : ""}${f.default === null && !a.answers[f.name] && f.options ? ", pick one" : ""}`))
       .child(f.options
-        ? h_flex().flex_wrap().gap(4).children(f.options.map((o, n) => this.pill(`pick-${f.name}-${n}`, o, a.answers[f.name] === o, () => { a.answers[f.name] = o; }, t)))
+        ? h_flex().flex_wrap().gap(4).children(f.options.map((o, n) => this.pill(`pick-${f.name}-${n}`, o, valuesOf(a.answers[f.name]).includes(o),
+          () => { if (!a.busy) a.answers[f.name] = pick(f, a.answers[f.name], o, a.multi); }, t)))
         : Input.new(a.boxes[f.name]).w_full().h(28).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12).text_color(t.foreground));
     const back = (cx) => this.backToList(cx);
     return v_flex().id("ask").w_full().h(height).bg(t.popover).text_size(13)
@@ -683,7 +715,7 @@ export default class Pipelines extends View {
         .when(!a.fields.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("No variables.")))
         .children(a.fields.map(question)))
       .child(this.notes(a, t))
-      .child(this.footer("ask-run", runButton({ busy: a.busy, lacking, deploys: Boolean(a.env), blocked: this.blocked(a) }),
-        lacking.length ? `Needs ${lacking.join(", ")}` : null, (cx) => this.go(cx), t));
+      .child(this.footer("ask-run", runButton({ busy: a.busy, lacking, deploys: Boolean(a.env), blocked: this.blocked(a), runs: a.busy ? a.total : all > MAX_RUNS ? all : this.todo(a).length, step: a.step }),
+        lacking.length ? `Needs ${lacking.join(", ")}` : all > MAX_RUNS ? `Up to ${MAX_RUNS} runs a click` : null, (cx) => this.go(cx), t));
   }
 }

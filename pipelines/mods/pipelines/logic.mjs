@@ -142,28 +142,112 @@ export function fieldsOf(pipeline) {
   });
 }
 
-/** Answers to start from: the last ones given where still valid, else each default, else empty. */
-export function answersFor(fields, last = {}) {
+// ---- several values: one run per value ----------------------------------------------------
+// A pill variable of a test pipeline can take several values, and the form then starts one run for
+// each. With several such variables it starts one run per combination, up to MAX_RUNS a click.
+// A pipeline that deploys takes one value per variable: its runs would all deploy to the same
+// environment, where Bitbucket lets one deployment go at a time and holds the others.
+// An answer is a string, or an array of strings when several values are picked.
+
+/** The most runs one click starts. */
+export const MAX_RUNS = 4;
+
+/** Whether the pipeline's pills can take several values: only a pipeline that doesn't deploy. */
+export const multiFor = (p) => deploysTo(p) === null;
+
+/** An answer's values: none, one, or the several picked. */
+export const valuesOf = (answer) =>
+  (Array.isArray(answer) ? answer : [answer]).map((v) => String(v ?? "").trim()).filter((v, i, all) => v !== "" && all.indexOf(v) === i);
+
+/** Values back to an answer: a string for one, the pills' order for several. */
+const answerOf = (values, options) => {
+  const ordered = options ? options.filter((o) => values.includes(o)) : values;
+  return ordered.length > 1 ? ordered : ordered[0] ?? "";
+};
+
+/** Answers to start from: the last ones given where still valid, else each default, else empty.
+ *  A kept answer may be one value or several; several stay only where `multi` allows them, else
+ *  the first is kept. */
+export function answersFor(fields, last = {}, multi = false) {
   const out = {};
   for (const f of fields) {
-    const prev = last?.[f.name];
-    const ok = typeof prev === "string" && prev !== "" && (!f.options || f.options.includes(prev));
-    out[f.name] = ok ? prev : f.default ?? "";
+    let prev = valuesOf(last?.[f.name]);
+    if (f.options) prev = prev.filter((v) => f.options.includes(v));
+    if (!f.options || !multi) prev = prev.slice(0, 1);
+    out[f.name] = prev.length ? answerOf(prev, f.options) : f.default ?? "";
   }
   return out;
 }
 
+/** A click on a pill: it becomes the value; where several are allowed it is added, or taken out
+ *  when it was picked, but the last picked value stays. */
+export function pick(field, answer, value, multi = false) {
+  if (!multi) return value;
+  const now = valuesOf(answer);
+  if (!now.includes(value)) return answerOf([...now, value], field.options);
+  return now.length > 1 ? answerOf(now.filter((v) => v !== value), field.options) : answer;
+}
+
 /** The variables that still need a value: no answer and no default to fall back on. */
-export const missing = (fields, answers) => fields.filter((f) => !String(answers?.[f.name] ?? "").trim() && f.default === null).map((f) => f.name);
+export const missing = (fields, answers) => fields.filter((f) => !valuesOf(answers?.[f.name]).length && f.default === null).map((f) => f.name);
+
+/** The runs the answers ask for, each with one value per variable: one per combination of picked
+ *  values, in the pills' order. */
+export function runsOf(fields, answers) {
+  let runs = [{}];
+  for (const f of fields) {
+    const vals = valuesOf(answers?.[f.name]);
+    const each = vals.length ? vals : [""];
+    runs = runs.flatMap((r) => each.map((v) => ({ ...r, [f.name]: v })));
+  }
+  return runs;
+}
+
+/** A run's key, to keep its outcome by its values. */
+export const runKey = (run) => JSON.stringify(Object.entries(run ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)));
+
+/** What tells a run from the others: its values of the variables that differ, as NAME=value. */
+export function runLabel(fields, runs, run) {
+  const differ = fields.filter((f) => new Set(runs.map((r) => r[f.name])).size > 1);
+  return differ.map((f) => `${f.name}=${run[f.name]}`).join(", ");
+}
+
+/** Lines the form keeps above its button for the runs, so picking a second value doesn't push the
+ *  questions: two where a pill variable has several values to pick from, else none. */
+export const runRoom = (fields, multi) => (multi && fields.some((f) => (f.options?.length ?? 0) > 1) ? 2 : 0);
+
+/** The lines the runs take above the button: one per run, or one that says there are too many;
+ *  with one run, a hint where several could be picked. Never fewer than the room kept for them. */
+export function runNotes(fields, multi, runs, outcomes = []) {
+  const n = runs.length;
+  let lines;
+  if (n > MAX_RUNS) lines = [{ text: `${n} runs: one click starts up to ${MAX_RUNS}`, blocked: true }];
+  else if (n > 1) {
+    lines = runs.map((r, i) => {
+      const label = runLabel(fields, runs, r);
+      const o = outcomes[runKey(r)];
+      if (!o) return { text: `Run ${i + 1}: ${label}` };
+      return o.ok ? { text: `✔ ${label}: started${o.numbers.length ? ` #${o.numbers.join(", #")}` : ""}`, done: true }
+        : { text: `✖ ${label}: ${o.error}`, blocked: true };
+    });
+  } else lines = runRoom(fields, multi) ? [{ text: "Pick more values to start a run for each.", hint: true }] : [];
+  return { lines, count: Math.max(lines.length, runRoom(fields, multi)) };
+}
 
 // ---- command lines ---------------------------------------------------------------------------
 // The popup's form is the confirmation: one click on its Run or Deploy passes --yes, so the CLI
-// doesn't ask again, and --no-wait, so it hands the run off and returns. One click, one run.
-// Nothing else ever passes --yes. log and stop run in tabs, where the CLI asks before a stop.
+// doesn't ask again, and --no-wait, so it hands the run off and returns. One click starts one run
+// per value picked, each its own call, up to MAX_RUNS. Nothing else ever passes --yes. log and stop run in tabs, where the CLI asks before a stop.
 
-/** `<cmd> pipeline NAME --var K=V … --yes --no-wait --json`, every value shell-quoted. */
+/** `<cmd> pipeline NAME --var K=V … --yes --no-wait --json`, every value shell-quoted. One run's
+ *  answers: an answer with several values is refused, as runsOf splits them. */
 export function pipelineLine(cmd, name, fields, answers) {
-  const vars = fields.map((f) => [f.name, String(answers?.[f.name] ?? "").trim()]).filter(([, v]) => v !== "")
+  const one = (f) => {
+    const vals = valuesOf(answers?.[f.name]);
+    if (vals.length > 1) throw new Error(`${f.name} has several values: start one run per value`);
+    return vals[0] ?? "";
+  };
+  const vars = fields.map((f) => [f.name, one(f)]).filter(([, v]) => v !== "")
     .map(([k, v]) => ` --var ${quote(`${k}=${v}`)}`).join("");
   return `${cmd} pipeline ${quote(name)}${vars} --yes --no-wait --json`;
 }
@@ -254,14 +338,17 @@ export function confirmation(state, env = null) {
 
 // ---- the start buttons ------------------------------------------------------------------------
 
-/** The form's button: Deploy for a pipeline that deploys, else Run. "Starting…" and disabled while a
- *  start is under way, so a double click can't start two; disabled while a value is missing or
- *  something blocks the run. */
 /** What blocks a deploy on this branch, said short: the CLI's own message is in `branch_refusal`. */
 export const branchBlock = (refusal, branch) => (refusal ? `Deploys only from dev and Jira-key branches, not ${branch ?? "this one"}.` : null);
 
-export const runButton = ({ busy, lacking, deploys = false, blocked = null }) =>
-  ({ label: busy ? "Starting…" : deploys ? "Deploy" : "Run", enabled: !busy && !(lacking?.length) && !blocked });
+/** The form's button: Deploy for a pipeline that deploys, else Run, with how many runs when more
+ *  than one, such as "Run 2". "Starting…" and disabled while a start is under way, so a double click
+ *  can't start more; disabled while a value is missing, something blocks the run, or the picks ask
+ *  for more than MAX_RUNS. */
+export const runButton = ({ busy, lacking, deploys = false, blocked = null, runs = 1, step = null }) => ({
+  label: busy ? (runs > 1 && step ? `Starting ${step} of ${runs}…` : "Starting…") : `${deploys ? "Deploy" : "Run"}${runs > 1 ? ` ${runs}` : ""}`,
+  enabled: !busy && !(lacking?.length) && !blocked && runs >= 1 && runs <= MAX_RUNS,
+});
 
 // ---- `<cmd> status --json` -------------------------------------------------------------------
 // { repo, branch, runs: [{ build_number, state, result, status, pipeline, branch, created_on, url, … }] }

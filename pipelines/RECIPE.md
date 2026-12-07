@@ -8,9 +8,9 @@ that deploy marked, then a pipeline's form with every variable. It also lists th
 their logs.
 
 The form is the confirmation: it shows what will run, on which branch and pushed commit, and only a
-click on its Run, or Deploy for a pipeline that deploys, starts it. One click starts one run, with
-`--yes --no-wait --json`, so the tool doesn't ask again and returns once the run has started; the
-new run then shows under the latest runs. Nothing else passes `--yes`, and nothing starts on its own.
+click on its Run, or Deploy for a pipeline that deploys, starts it. One click starts one run per
+value picked, up to four, each its own call with `--yes --no-wait --json`, so the tool doesn't ask
+again and returns once the run has started; the new runs then show under the latest runs. Nothing else passes `--yes`, and nothing starts on its own.
 Deploying several models at once stays a command-line job, with `deploy .`.
 A run's log opens in a tab of its own, and so does a stop, where the tool asks first.
 
@@ -41,8 +41,8 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
   of names and values as the run's step log printed them, `{}` for a run without any, or null while
   its first step has no log yet. Bitbucket's API doesn't give a run's variables, so the tool reads
   the "Pipeline variables:" section Bitbucket writes at the top of every step log.
-- From a click on Run or Deploy: `<cmd> pipeline NAME --var K=V … --yes --no-wait --json`, every
-  variable of the form given.
+- From a click on Run or Deploy, once per run: `<cmd> pipeline NAME --var K=V … --yes --no-wait
+  --json`, every variable of the form given, one value each.
 - A start prints NDJSON: `plan`, a `started` line with `build_number` and `url`, and a
   `summary` with `ok`. A failure is one `{"error": {"code", "message"}}` document.
 - In tabs: `<cmd> log N`, with `--follow` while the run runs, and `<cmd> stop N`.
@@ -81,13 +81,18 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
 - **The form**, a popup of its own size when a pipeline is clicked. A 40px header: `‹ Back` to the
   list, the pipeline's name semibold, and Esc, which closes the popup. Then each variable: its name
   and description in 11.5px `dim`, and its allowed values as pills, protected values left out, with
-  the default picked; or a 28px text box with the default filled. A pipeline without variables says
+  the default picked; or a 28px text box with the default filled. In a pipeline that doesn't deploy,
+  a click on another pill adds it, picked pills are all on `accent`, and a click on a picked one
+  takes it out, but the last picked value stays. A pipeline without variables says
   so in one line. Above the footer, 18px lines in `muted`: "Runs on BRANCH at SHORTSHA" for a test
   pipeline, "Deploys to ENV from BRANCH at SHORTSHA" for one that deploys. Then any warning in
-  `ansi3`, what blocks the run in `blocked`, and a failed start's message in `blocked`. A 48px
-  footer always holds the button, Run or Deploy, and never scrolls away. It is `dim` and says what's
+  `ansi3`, then the runs: with one, "Pick more values to start a run for each." in `dim` where
+  pills can take several; with several, "Run N: NAME=value" per run, naming only the variables
+  whose values differ; past four, one line in `blocked` saying so. Then what blocks the run in
+  `blocked`, and a failed start's message in `blocked`. A 48px
+  footer always holds the button, Run or Deploy, "Run 2" when it starts two, and never scrolls away. It is `dim` and says what's
   missing while a variable has no value and no default, `dim` while something blocks the run, and
-  reads "Starting…", disabled, while a start runs. Only a click starts: Enter in a text box does
+  reads "Starting…", or "Starting 1 of 2…", disabled, while a start runs. It is `dim` past four runs too. Only a click starts: Enter in a text box does
   nothing, and Esc goes back.
 
 ## How it behaves
@@ -105,9 +110,21 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
   reopening on the same commit asks no one. The refresh icon asks for both again. The answers are
   kept in shared state `pipelines.status` and `pipelines.list`, so the popup opens with data.
 - **Starting:** a click on Run or Deploy runs the tool with `exec` in the repo, on the repo's
-  machine, with no tab. The button is disabled until it answers, so a double click can't start two.
-  When the run started, the popup goes back to the list and asks for the runs at once; otherwise
-  it stays and shows the tool's message.
+  machine, with no tab, once per run. The runs start one after another, since each start may fetch
+  in the same repo, and each hands its run off at once, so the runs themselves go in parallel. The
+  button is disabled until the last one answers, so a double click can't start more. When every run
+  started, the popup goes back to the list and asks for the runs at once. Otherwise it stays: each
+  run's line says `✔ started #N` in `ansi2` or `✖` and the tool's message in `blocked`, and the
+  error line says how many started. Nothing is retried on its own; a second click starts only the
+  runs that didn't start. With one run, a failure shows only the tool's message, as before.
+- **Several values:** one run per picked value, and with several variables of several values one
+  run per combination, at most four a click: enough for two values of two variables, and few
+  enough that their lines fit above the button. Past four the button is `dim` and says so rather
+  than starting a part of them. A pipeline that deploys takes one value per variable, as before: its
+  runs would all deploy to the same environment, where Bitbucket lets one deployment go at a time
+  and holds the others, so they wouldn't run in parallel. A form whose pills can take several keeps
+  room for two run lines from the start, since a popup can't grow once open; three or four runs make
+  the questions scroll.
 - **What the click confirms:** read locally with `git`, no fetch: the branch, HEAD, origin's commit
   for the branch as of the last fetch, and whether tracked files changed. The line names origin's
   commit, since that is what Bitbucket builds. A warning shows when there are uncommitted changes,
@@ -142,7 +159,9 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
   A tab rather than a bigger popup or a dialog: an overlay keeps the size it opened with, while
   the tab follows the window, can sit beside a terminal and stays open while you work.
 - **Answers** are kept per machine, repo and pipeline in shared state `pipelines.answers`, and each
-  form starts from them where they're still allowed, else from the defaults. Values are shell-quoted.
+  form starts from them where they're still allowed, else from the defaults. A variable's answer is
+  its value, or a list of values when several were picked; an answer kept by an older version is a
+  value and loads as one. A list for a pipeline that now deploys loads as its first value. Values are shell-quoted.
 - **Props:** `command`, above. `ask: NAME`, such as from a key binding with
   `tab.new {mod: "pipelines", props: {role: "list", ask: "Run Tests"}}`, opens that pipeline's form
   once the list for this commit is there, as a click on it would; Run and Deploy still need a click.
@@ -185,6 +204,11 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
 - Clicking a runnable pipeline with variables shows the form with every variable, the defaults
   picked, protected values left out and the button `dim` until every required value is there. The
   DEV deployment's form says "Deploys to dev from BRANCH at SHORTSHA" and its button Deploy.
+- On a test pipeline, picking a second pill keeps both picked, the button reads "Run 2" and the
+  lines above it name each run; a third or fourth pill on two variables gives four, and more is
+  refused. The DEV deployment's pills still replace each other. Reopening the form keeps both.
+  A tool that starts one run and refuses the other keeps the form with each run's outcome, and the
+  next click starts only the refused one.
 - Run or Deploy on a pipeline whose tool answers `started` goes back to the list, and the new run
   shows under the latest runs; a tool that answers an error keeps the form, with the message. On a
   branch origin doesn't have, or a deploy from a branch the tool refuses, the button is `dim` with
