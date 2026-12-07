@@ -120,9 +120,9 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
 - **Several values:** one run per picked value, and with several variables of several values one
   run per combination, at most four a click: enough for two values of two variables, and few
   enough that their lines fit above the button. Past four the button is `dim` and says so rather
-  than starting a part of them. A pipeline that deploys takes one value per variable, as before: its
-  runs would all deploy to the same environment, where Bitbucket lets one deployment go at a time
-  and holds the others, so they wouldn't run in parallel. A form whose pills can take several keeps
+  than starting a part of them. A pipeline that deploys takes several values too, each run its own
+  deployment to the same environment. Whether those run together or wait for each other is up to the
+  repo's deployment concurrency settings in Bitbucket. A form whose pills can take several keeps
   room for two run lines from the start, since a popup can't grow once open; three or four runs make
   the questions scroll.
 - **What the click confirms:** read locally with `git`, no fetch: the branch, HEAD, origin's commit
@@ -161,7 +161,7 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
 - **Answers** are kept per machine, repo and pipeline in shared state `pipelines.answers`, and each
   form starts from them where they're still allowed, else from the defaults. A variable's answer is
   its value, or a list of values when several were picked; an answer kept by an older version is a
-  value and loads as one. A list for a pipeline that now deploys loads as its first value. Values are shell-quoted.
+  value and loads as one. Values are shell-quoted.
 - **Props:** `command`, above. `ask: NAME`, such as from a key binding with
   `tab.new {mod: "pipelines", props: {role: "list", ask: "Run Tests"}}`, opens that pipeline's form
   once the list for this commit is there, as a click on it would; Run and Deploy still need a click.

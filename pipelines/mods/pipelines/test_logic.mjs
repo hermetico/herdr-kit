@@ -170,8 +170,8 @@ assert.equal(pipelineLine(cmd, "1.1-deploy-dev", devFields, { ...answersFor(devF
   "deploy pipeline '1.1-deploy-dev' --var 'LOCATION=cloud' --var 'VERSION=v2' --var 'MODEL=gamma' --var 'ENCRYPTION=off' --yes --no-wait --json");
 
 // ---- several values: one run per value ----
-// A test pipeline's pills take several values; a pipeline that deploys keeps one.
-assert.deepEqual(list.pipelines.map(multiFor), [false, false, true]);
+// Every pipeline's pills take several values, a pipeline that deploys too.
+assert.deepEqual(list.pipelines.map(multiFor), [true, true, true]);
 const suite = fieldsOf({ variables: [
   { name: "REGION", default: "north", allowed_values: ["north", "south", "east"] },
   { name: "SIZE", default: "s", allowed_values: ["s", "m"] },

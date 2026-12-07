@@ -152,8 +152,9 @@ export function fieldsOf(pipeline) {
 /** The most runs one click starts. */
 export const MAX_RUNS = 4;
 
-/** Whether the pipeline's pills can take several values: only a pipeline that doesn't deploy. */
-export const multiFor = (p) => deploysTo(p) === null;
+/** Whether the pipeline's pills can take several values: every pipeline, deploys too. Bitbucket's
+ *  deployment concurrency settings decide whether deploys to one environment wait or run together. */
+export const multiFor = (_p) => true;
 
 /** An answer's values: none, one, or the several picked. */
 export const valuesOf = (answer) =>
