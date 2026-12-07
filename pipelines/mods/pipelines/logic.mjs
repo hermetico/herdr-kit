@@ -159,7 +159,7 @@ export function fieldsOf(pipeline) {
 // An answer is a string, or an array of strings when several values are picked.
 
 /** The most runs one click starts. */
-export const MAX_RUNS = 4;
+export const MAX_RUNS = 8;
 
 /** The variables whose pills take several values: the ones linked with the toggle beside their name.
  *  A form starts with none linked, except a variable whose kept answer holds several values. Pipelines

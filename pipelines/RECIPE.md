@@ -9,7 +9,7 @@ their logs.
 
 The form is the confirmation: it shows what will run, on which branch and pushed commit, and only a
 click on its Run, or Deploy for a pipeline that deploys, starts it. One click starts one run per
-value picked, up to four, each its own call with `--yes --no-wait --json`, so the tool doesn't ask
+value picked, up to eight, each its own call with `--yes --no-wait --json`, so the tool doesn't ask
 again and returns once the run has started; the new runs then show under the latest runs. Nothing else passes `--yes`, and nothing starts on its own.
 Deploying several models at once stays a command-line job, with `deploy .`.
 A run's log opens in a tab of its own, and so does a stop, where the tool asks first.
@@ -89,11 +89,11 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
   `ansi3`, then the runs: with one, a hint in `dim` where a variable can be linked, "Link a variable
   to start a run for each value you pick." or, once one is linked, "1 run. Pick more values of a
   linked variable to add runs."; with several, "Run N: NAME=value" per run, naming only the variables
-  whose values differ; past four, one line in `blocked` saying so. Then what blocks the run in
+  whose values differ; past eight, one line in `blocked` saying so. Then what blocks the run in
   `blocked`, and a failed start's message in `blocked`. A 48px
   footer always holds the button, Run or Deploy, "Run 2" when it starts two, and never scrolls away. It is `dim` and says what's
   missing while a variable has no value and no default, `dim` while something blocks the run, and
-  reads "Starting…", or "Starting 1 of 2…", disabled, while a start runs. It is `dim` past four runs too. Only a click starts: Enter in a text box does
+  reads "Starting…", or "Starting 1 of 2…", disabled, while a start runs. It is `dim` past eight runs too. Only a click starts: Enter in a text box does
   nothing, and Esc goes back.
 
 ## How it behaves
@@ -123,12 +123,12 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
   before; linked, an `accent` chip with a link and the count of runs the click would start, such as
   "2 runs", and its pills take several. Unlinking keeps the first picked value. A form starts with
   nothing linked, except a variable whose kept answer holds several values. One run per picked value, and with several variables of several values one
-  run per combination, at most four a click: enough for two values of two variables, and few
-  enough that their lines fit above the button. Past four the button is `dim` and says so rather
+  run per combination, at most eight a click: enough for most combinations, and few enough that one
+  click never starts a large batch. Past eight the button is `dim` and says so rather
   than starting a part of them. A pipeline that deploys takes several values too, each run its own
   deployment to the same environment. Whether those run together or wait for each other is up to the
   repo's deployment concurrency settings in Bitbucket. A form with a variable that can be linked keeps
-  room for two run lines from the start, since a popup can't grow once open; three or four runs make
+  room for two run lines from the start, since a popup can't grow once open; three or more runs make
   the questions scroll.
 - **What the click confirms:** read locally with `git`, no fetch: the branch, HEAD, origin's commit
   for the branch as of the last fetch, and whether tracked files changed. The line names origin's
@@ -229,7 +229,7 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
   picked, protected values left out and the button `dim` until every required value is there. The
   DEV deployment's form says "Deploys to dev from BRANCH at SHORTSHA" and its button Deploy.
 - On a test pipeline, picking a second pill keeps both picked, the button reads "Run 2" and the
-  lines above it name each run; a third or fourth pill on two variables gives four, and more is
+  lines above it name each run; two variables of three values give nine, which is
   refused. The DEV deployment's pills still replace each other. Reopening the form keeps both.
   A tool that starts one run and refuses the other keeps the form with each run's outcome, and the
   next click starts only the refused one.

@@ -233,7 +233,7 @@ assert.deepEqual(runsOf(suite, two), [{ REGION: "north", SIZE: "s", NOTE: "" }, 
 assert.equal(runsOf(suite, { REGION: "north", SIZE: "s" }).length, 1);
 const four = runsOf(suite, { REGION: ["north", "east"], SIZE: ["s", "m"] });
 assert.deepEqual(four.map((r) => runLabel(suite, four, r)), ["REGION=north, SIZE=s", "REGION=north, SIZE=m", "REGION=east, SIZE=s", "REGION=east, SIZE=m"]);
-assert.equal(MAX_RUNS, 4);
+assert.equal(MAX_RUNS, 8);
 assert.equal(runsOf(suite, { REGION: ["north", "south", "east"], SIZE: ["s", "m"] }).length, 6);
 // Each run is its own call with one value per variable; several values are never joined into one.
 assert.deepEqual(runsOf(suite, two).map((r) => pipelineLine(cmd, "Suite", suite, r)), [
@@ -253,8 +253,12 @@ assert.match(runNotes(suite, new Set(), runsOf(suite, { REGION: "north" })).line
 assert.match(runNotes(suite, new Set(["REGION"]), runsOf(suite, { REGION: "north" })).lines[0].text, /^1 run/);
 assert.deepEqual(runNotes(suite, true, runsOf(suite, two)).lines.map((l) => l.text), ["Run 1: REGION=north", "Run 2: REGION=east"]);
 assert.equal(runNotes(suite, true, four).count, 4);
-assert.deepEqual(runNotes(suite, true, runsOf(suite, { REGION: ["north", "south", "east"], SIZE: ["s", "m"] })),
-  { lines: [{ text: "6 runs: one click starts up to 4", blocked: true }], count: 2 });
+assert.equal(runNotes(suite, true, runsOf(suite, { REGION: ["north", "south", "east"], SIZE: ["s", "m"] })).lines.length, 6);
+{
+  const nine = fieldsOf({ variables: [{ name: "A", allowed_values: ["1", "2", "3"] }, { name: "B", allowed_values: ["x", "y", "z"] }] });
+  assert.deepEqual(runNotes(nine, true, runsOf(nine, { A: ["1", "2", "3"], B: ["x", "y", "z"] })),
+    { lines: [{ text: "9 runs: one click starts up to 8", blocked: true }], count: 2 });
+}
 // After a click: which started, with its number, and which didn't, with the tool's message.
 const [r1, r2] = runsOf(suite, two);
 const outcomes = { [runKey(r1)]: { ok: true, numbers: [46], error: null }, [runKey(r2)]: { ok: false, numbers: [], error: "Refused" } };
@@ -263,8 +267,8 @@ assert.deepEqual(runNotes(suite, true, runsOf(suite, two), outcomes).lines,
 
 // The button counts its runs, and refuses past the cap.
 assert.deepEqual(runButton({ busy: false, lacking: [], runs: 2 }), { label: "Run 2", enabled: true });
-assert.deepEqual(runButton({ busy: false, lacking: [], runs: 4 }), { label: "Run 4", enabled: true });
-assert.deepEqual(runButton({ busy: false, lacking: [], runs: 6 }), { label: "Run 6", enabled: false });
+assert.deepEqual(runButton({ busy: false, lacking: [], runs: 8 }), { label: "Run 8", enabled: true });
+assert.deepEqual(runButton({ busy: false, lacking: [], runs: 9 }), { label: "Run 9", enabled: false });
 assert.deepEqual(runButton({ busy: true, lacking: [], runs: 2, step: 1 }), { label: "Starting 1 of 2…", enabled: false });
 assert.deepEqual(runButton({ busy: false, lacking: [], runs: 0 }), { label: "Run", enabled: false });
 
