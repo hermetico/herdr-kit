@@ -79,6 +79,15 @@ export function sections(list) {
   return { pipelines: [...runnable, ...locked], runnable, locked };
 }
 
+/** What the runs tab shows beside its runs, from the list kept for this commit: "loading" before
+ *  it is there, "error" when the tool failed to list, "none" for an older tool that doesn't say what
+ *  it can run or a file without pipelines, so the tab only browses runs as before, else "shown". */
+export function pipelinesPane(listed) {
+  if (!listed) return "loading";
+  if (listed.error) return "error";
+  return sections(listed).pipelines.length ? "shown" : "none";
+}
+
 /** The rows the Pipelines section takes: each runnable one, the "N protected" row, and the protected
  *  ones themselves once it is open. */
 export const pipelineRows = (v, open = false) => v.runnable.length + (v.locked.length ? 1 + (open ? v.locked.length : 0) : 0);

@@ -9,7 +9,7 @@ import {
   answersFor, ago, argv, branchBlock, chipTip, commandOf, confirmation, deploysTo, describeRun, documents, fieldsOf, formHeight, gitStateArgs, latestOn,
   lineArgs, listArgs, listHeight, listIsCurrent, locateArgs, logLine, missing, parseGitState, parseList, parseLocate, parseStart,
   parseStatus, pillLines, pipelineLine, pipelineRows, quote, runButton, runState, sections, shouldPoll, stateOf, statusArgs,
-  stopLine, tabKey, webUrl, PATH_LINE, MAX_RUNS, multiFor, takesSeveral, linkable, unlinked, pick, runKey, runLabel, runNotes, runRoom, runsOf, valuesOf, keepVars, moreRuns, parseRunVars, varLines, varsArgs, varsKey, took,
+  stopLine, tabKey, webUrl, PATH_LINE, pipelinesPane, MAX_RUNS, multiFor, takesSeveral, linkable, unlinked, pick, runKey, runLabel, runNotes, runRoom, runsOf, valuesOf, keepVars, moreRuns, parseRunVars, varLines, varsArgs, varsKey, took,
 } from "./logic.mjs";
 
 // The shape `<cmd> list --json` prints, with the fields that say what `pipeline` can run and what
@@ -168,6 +168,14 @@ const devFields = fieldsOf(list.pipelines[0]);
 assert.deepEqual(devFields.map((f) => [f.name, f.default]), [["LOCATION", "cloud"], ["VERSION", "v1"], ["MODEL", "alpha"], ["ENCRYPTION", "off"]]);
 assert.equal(pipelineLine(cmd, "1.1-deploy-dev", devFields, { ...answersFor(devFields), VERSION: "v2", MODEL: "gamma" }),
   "deploy pipeline '1.1-deploy-dev' --var 'LOCATION=cloud' --var 'VERSION=v2' --var 'MODEL=gamma' --var 'ENCRYPTION=off' --yes --no-wait --json");
+
+// The runs tab's pipelines column: shown when the tool lists what it can run; an older tool, or a
+// file without custom pipelines, leaves the tab browsing runs only.
+assert.equal(pipelinesPane(null), "loading");
+assert.equal(pipelinesPane({ ...list, error: null }), "shown");
+assert.equal(pipelinesPane({ ...old, error: null }), "none");
+assert.equal(pipelinesPane({ pipelines: [], runner: false, error: "list: No such command 'list'." }), "error");
+assert.equal(pipelinesPane({ pipelines: [], runner: false, error: null }), "none");
 
 // ---- several values: one run per value ----
 // Only linked variables take several values. A form starts with none linked, except a variable whose

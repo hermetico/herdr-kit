@@ -12,7 +12,7 @@ import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { checking, closeOverlay, exec, focused, nextCommand, openOverlay, panes, props, run, setShared, shared, spaces, theme, window } from "herdr";
 import {
-  answersFor, ago, argv, baseName, branchBlock, chipTip, commandOf, confirmation, deploysTo, describeRun, fieldsOf, formHeight, gitStateArgs, latestOn,
+  pipelinesPane, answersFor, ago, argv, baseName, branchBlock, chipTip, commandOf, confirmation, deploysTo, describeRun, fieldsOf, formHeight, gitStateArgs, latestOn,
   lineArgs, listArgs, listHeight, listIsCurrent, locateArgs, logLine, missing, notesHeight, parseGitState, parseList, parseLocate,
   MAX_RUNS, multiFor, linkable, unlinked, parseStart, parseStatus, pick, pipelineLine, pipelineRows, runKey, runNotes, runsOf, valuesOf, repoKey, runButton, runState, sections, shouldPoll, SIZE,
   stateOf, statusArgs, stopLine, tabKey, webUrl, keepVars, moreRuns, parseRunVars, RUNS_PAGE, took, varLines, varsArgs, varsKey,
@@ -32,6 +32,7 @@ const HEAD_H = SIZE.head;
 const FOOT_H = SIZE.foot;
 const WIDTH = 340;
 const VAR_H = 20;
+const SIDE_W = 380; // the runs tab's pipelines column, and its form
 // A popup is sized by its content: the root needs its content's exact height, capped at 560px.
 
 const allTabs = () => spaces().flatMap((s) => s.tabs.map((t) => ({ ...t, space: s.id })));
@@ -212,20 +213,27 @@ export default class Pipelines extends View {
   // ---- the runs tab: more runs, every branch ----
 
   // The tab is handed its repo and machine: it shows that repo, whatever is focused.
+  // Beside the runs it lists the repo's pipelines and starts them as the popup does, from the list
+  // kept for this commit, shared with the popup.
   initRuns(cx) {
-    Object.assign(this, { limit: RUNS_PAGE, history: null, repo: props()?.repo ?? null });
+    Object.assign(this, { limit: RUNS_PAGE, history: null, repo: props()?.repo ?? null, listing: false, again: false });
     this.at = { machine: props()?.machine ?? null, dir: this.repo };
     if (checking() || !this.repo) return;
     this.loadRuns(cx);
+    this.readBranch(cx);
     // Again only while a run still runs and the window shows; Refresh asks at once.
     cx.timer.every(POLL_MS, (cx) => {
       if (window()?.visible !== false && (this.history?.runs ?? []).some((r) => runState(r) === "running")) this.loadRuns(cx);
     });
+    // The branch and commit, read locally, so a checkout is seen: the list again when HEAD moved.
+    cx.timer.every(5000, (cx) => { if (window()?.visible !== false) this.readBranch(cx); });
   }
 
   loadRuns(cx) {
-    if (this.fetching) return;
+    // A load asked for while one runs, such as right after a start, runs once that one ends.
+    if (this.fetching) { this.again = true; return; }
     this.fetching = true;
+    this.again = false;
     cx.spawn(async (cx) => {
       try {
         this.history = { ...parseStatus((await this.cli(statusArgs(this.cmd, this.limit))).stdout), error: null };
@@ -233,8 +241,46 @@ export default class Pipelines extends View {
         this.history = { ...(this.history ?? { runs: [], runVariables: false }), error: `status: ${firstLine(e)}` };
       } finally {
         this.fetching = false;
+        if (this.again) this.loadRuns(cx);
         cx.notify();
       }
+    });
+  }
+
+  // The tab's branch and HEAD, from the same local lookup the chip uses, and the list for that commit.
+  readBranch(cx) {
+    if (this.reading) return;
+    this.reading = true;
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec("sh", locateArgs(this.cmd, this.repo), { on: this.at?.machine }).catch(() => null);
+        const found = r ? parseLocate(r.stdout) : null;
+        if (!found) return;
+        Object.assign(this, { branch: found.branch, head: found.head });
+        if (!listIsCurrent(this.listed(), this.head)) this.loadList(cx);
+      } finally {
+        this.reading = false;
+        cx.notify();
+      }
+    });
+  }
+
+  // The pipelines, kept per machine, repo and commit as the popup keeps them. Listing may fetch
+  // from the remote, so only when this commit's list isn't kept, or on Refresh.
+  loadList(cx) {
+    if (this.listing) return;
+    this.listing = true;
+    const key = this.key(), head = this.head;
+    cx.spawn(async (cx) => {
+      let value;
+      try {
+        value = { ...parseList((await this.cli(listArgs(this.cmd))).stdout), head, error: null };
+      } catch (e) {
+        value = { pipelines: [], runner: false, head, error: `list: ${firstLine(e)}` };
+      }
+      setShared(LIST, { ...(shared(LIST) ?? {}), [key]: { ...value, at: Date.now() } });
+      this.listing = false;
+      cx.notify();
     });
   }
 
@@ -415,15 +461,17 @@ export default class Pipelines extends View {
         const ok = Object.values(view.outcomes).filter((o) => o.ok).length;
         view.error = ok ? `${ok} started, ${failed} didn't. A click starts only the ones that didn't.` : "None started.";
       }
-      if (failed < runs.length) this.statusNow(cx);
+      // The new runs show at once: the tab's own runs, or the popup's.
+      if (failed < runs.length) { if (this.role === "runs") this.loadRuns(cx); else this.statusNow(cx); }
       cx.notify();
     });
   }
 
   // A click on a pipeline: a popup of the form's own size, after reading the branch, so its warnings
   // fit. The form's popup, opened with `ask`, shows the form itself.
+  // In the runs tab the form shows in place, beside the runs.
   ask(p, cx) {
-    if (!(this.overlay && this.given.git !== null && props()?.ask === p.name)) {
+    if (this.role === "list" && !(this.overlay && this.given.git !== null && props()?.ask === p.name)) {
       const repo = this.repo, on = this.at?.machine;
       cx.spawn(async () => {
         const r = await exec("sh", gitStateArgs(repo), { on }).catch(() => null);
@@ -621,24 +669,33 @@ export default class Pipelines extends View {
         .on_click((_e, cx) => { cx.stop_propagation?.(); exec("open", [url]).catch(() => {}); }));
   }
 
+  // The branch first, as in Bitbucket's dialog: the local checked-out one, which every run uses.
+  branchRow(t) {
+    return h_flex().mt(6).h(ROW_H).flex_none().px(8).gap(8).items_center()
+      .child(div().flex_none().text_size(11).text_color(t.dim).child("Branch"))
+      .child(div().min_w(0).truncate().px(6).py(1).rounded(4).bg(t.raised).text_size(12).text_color(t.foreground).child(this.branch ?? "detached HEAD"));
+  }
+
+  // The Pipelines section: the runnable ones, then the protected ones folded into one row.
+  pipelineRows(t, section) {
+    const v = sections(this.listed());
+    return v.pipelines.length
+      ? [section("Pipelines"), ...v.runnable.map((p, i) => this.pipelineRow(p, t, i)), ...this.lockedRows(v.locked, t)]
+      : [];
+  }
+
   list(t) {
     const height = this.height();
     const s = this.status();
     const l = this.listed();
     const section = (label) => div().px(8).pt(8).pb(2).flex_none().text_size(11).font_medium().text_color(t.dim).child(label);
     const errors = [s?.error, l?.error].filter(Boolean);
-    const v = sections(l);
-    const pipelines = v.pipelines.length
-      ? [section("Pipelines"), ...v.runnable.map((p, i) => this.pipelineRow(p, t, i)), ...this.lockedRows(v.locked, t)]
-      : [];
+    const pipelines = this.pipelineRows(t, section);
     const runs = [section("Latest runs"), ...(s?.runs?.length
       ? s.runs.flatMap((r, i) => this.runRows(r, t, i, s.runVariables === true))
       : [div().px(8).pt(4).text_size(12).text_color(t.dim).child(s ? "No runs yet." : "Loading…")])];
     // The branch first, as in Bitbucket's dialog: the local checked-out one, which every run uses.
-    const branch = h_flex().mt(6).h(ROW_H).flex_none().px(8).gap(8).items_center()
-      .child(div().flex_none().text_size(11).text_color(t.dim).child("Branch"))
-      .child(div().min_w(0).truncate().px(6).py(1).rounded(4).bg(t.raised).text_size(12).text_color(t.foreground).child(this.branch ?? "detached HEAD"));
-    const body = [branch, ...pipelines, ...runs];
+    const body = [this.branchRow(t), ...pipelines, ...runs];
     return v_flex().w_full().h(height).bg(t.popover).text_size(13)
       .child(h_flex().px(14).h(HEAD_H).flex_none().gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().flex_none().font_semibold().text_color(t.foreground).child("Pipelines"))
@@ -656,20 +713,46 @@ export default class Pipelines extends View {
         .when(Boolean(this.repo), (el) => el.children(body)));
   }
 
-  // The runs tab: the latest runs of every branch, 30 at a time, each unfolding to its variables.
+  // The runs tab: the pipelines and their form in a column on the left, the latest runs of every
+  // branch beside them.
   runsView(t) {
-    const h = this.history;
-    const runs = h?.runs ?? [];
-    const more = runs.length >= this.limit && this.limit < 100;
-    const note = (text, color = t.dim) => div().px(8).pt(8).text_size(12).text_color(color).child(text);
+    const runs = this.history?.runs ?? [];
+    // Only the list for this commit: a kept one for another commit waits for the fresh one.
+    const kept = this.listed();
+    const pane = pipelinesPane(kept && this.head && kept.head === this.head ? kept : null);
     return v_flex().size_full().bg(t.background).text_size(13)
       .child(h_flex().px(14).h(HEAD_H).flex_none().gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().flex_none().font_semibold().text_color(t.foreground).child("Runs"))
         .when(Boolean(this.repo), (el) => el.child(div().min_w(0).truncate().px(6).py(1).rounded(4).text_size(11).bg(t.raised).text_color(t.dim).child(this.repoName())))
         .child(div().flex_none().text_size(11).text_color(t.dim).child(runs.length ? `latest ${runs.length}, every branch` : ""))
         .child(div().flex_1())
-        .child(this.icon("refresh", "rotate", this.fetching ? "Refreshing…" : "Refresh", t.muted, (cx) => this.loadRuns(cx), t)))
-      .child(v_flex().id("runs").flex_1().min_h(0).w_full().px(8).py(6).overflow_y_scrollbar()
+        .child(this.icon("refresh", "rotate", this.fetching || this.listing ? "Refreshing…" : "Refresh", t.muted, (cx) => { this.loadRuns(cx); if (this.head) this.loadList(cx); }, t)))
+      .child(h_flex().flex_1().min_h(0).w_full().items_start()
+        .when(pane !== "none" && Boolean(this.repo), (el) => el.child(this.side(pane, t)))
+        .child(this.runsColumn(t)));
+  }
+
+  // The column beside the runs: the branch and the pipelines, or a pipeline's form in their place,
+  // as in the popup. A fixed width, the popup's and a little more, so the runs keep the rest.
+  side(pane, t) {
+    const section = (label) => div().px(8).pt(8).pb(2).flex_none().text_size(11).font_medium().text_color(t.dim).child(label);
+    const note = (text, color = t.dim) => div().px(8).pt(8).text_size(12).text_color(color).child(text);
+    const col = v_flex().id("side").w(SIDE_W).h_full().flex_none().border_r(1).border_color(t.border);
+    if (this.asking) return col.child(this.form(t, true));
+    return col.child(v_flex().id("pipelines").size_full().px(6).pb(SIZE.pad).overflow_y_scrollbar()
+      .child(this.branchRow(t))
+      .when(pane === "loading", (el) => el.child(note("Loading the pipelines…")))
+      .when(pane === "error", (el) => el.child(note(this.listed()?.error ?? "", t.blocked)))
+      .when(pane === "shown", (el) => el.children(this.pipelineRows(t, section))));
+  }
+
+  // The runs tab's runs: every branch, 30 at a time, each unfolding to its variables.
+  runsColumn(t) {
+    const h = this.history;
+    const runs = h?.runs ?? [];
+    const more = runs.length >= this.limit && this.limit < 100;
+    const note = (text, color = t.dim) => div().px(8).pt(8).text_size(12).text_color(color).child(text);
+    return v_flex().id("runs").flex_1().min_w(0).h_full().px(8).py(6).overflow_y_scrollbar()
         .when(!this.repo, (el) => el.child(note("No repo: open it from the Pipelines popup.")))
         .when(Boolean(h?.error), (el) => el.child(note(h?.error ?? "", t.blocked)))
         .when(Boolean(this.repo) && !h, (el) => el.child(note("Loading…")))
@@ -678,7 +761,7 @@ export default class Pipelines extends View {
         .when(more, (el) => el.child(div().id("more").mx(8).mt(6).h(ROW_H).flex_none().flex().items_center().justify_center().rounded(6)
           .cursor_pointer().text_size(12).text_color(t.muted).bg(t.raised).hover((s) => s.bg(t.hover).text_color(t.foreground))
           .on_click((_e, cx) => { this.limit = moreRuns(this.limit); this.loadRuns(cx); })
-          .child(this.fetching ? "Loading…" : `${moreRuns(this.limit) - this.limit} more`))));
+          .child(this.fetching ? "Loading…" : `${moreRuns(this.limit) - this.limit} more`)));
   }
 
   // The lines above a start button: what the click confirms, its warnings, and an error.
@@ -697,8 +780,8 @@ export default class Pipelines extends View {
       .child(div().id("back").flex_none().px(6).py(1).rounded(4).cursor_pointer().text_size(12).text_color(t.muted)
         .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Back to the list").on_click((_e, cx) => back(cx)).child("‹ Back"))
       .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(t.foreground).child(title))
-      .child(div().id("close").flex_none().text_size(11).text_color(t.dim).cursor_pointer()
-        .on_click(() => this.overlay && closeOverlay(this.overlay)).child("Esc"));
+      .when(this.role === "list", (el) => el.child(div().id("close").flex_none().text_size(11).text_color(t.dim).cursor_pointer()
+        .on_click(() => this.overlay && closeOverlay(this.overlay)).child("Esc")));
   }
 
   // The footer's start button: accent while it can be clicked, dim otherwise, never scrolled away.
@@ -714,12 +797,14 @@ export default class Pipelines extends View {
 
   // The questions for a pipeline's variables: allowed values as pills, free values in a box. Back and
   // Esc in the header; above the button, what it confirms; Run or Deploy only from a click.
-  form(t) {
+  // In a popup it keeps the popup's height and the questions scroll in what's left; in the runs tab,
+  // `fill`, it takes the column's height, so no popup size limits it.
+  form(t, fill = false) {
     const a = this.asking;
-    const height = this.height();
+    const height = fill ? 0 : this.height();
     const lacking = missing(a.fields, this.current());
     const all = runsOf(a.fields, this.current()).length;
-    const notesH = notesHeight(this.noteCount(a));
+    const notesH = fill ? 0 : notesHeight(this.noteCount(a));
     const question = (f) => v_flex().gap(5).flex_none()
       .child(h_flex().gap(6).items_center()
         .child(div().flex_initial().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(`${f.name}${f.description ? `: ${f.description}` : ""}${f.default === null && !a.answers[f.name] && f.options ? ", pick one" : ""}`))
@@ -729,10 +814,11 @@ export default class Pipelines extends View {
           () => { if (!a.busy) a.answers[f.name] = pick(f, a.answers[f.name], o, a.multi); }, t)))
         : Input.new(a.boxes[f.name]).w_full().h(28).px(8).rounded(6).border_1().border_color(t.input).bg(t.background).text_size(12).text_color(t.foreground));
     const back = (cx) => this.backToList(cx);
-    return v_flex().id("ask").w_full().h(height).bg(t.popover).text_size(13)
+    return v_flex().id("ask").w_full().text_size(13).when(fill, (el) => el.h_full()).when(!fill, (el) => el.h(height).bg(t.popover))
       .on_key_down((e, cx) => { if (e.key === "escape" && !a.busy) { back(cx); cx.stop_propagation(); } })
       .child(this.header(a.p.name, back, t))
-      .child(v_flex().id("questions").w_full().h(height - HEAD_H - FOOT_H - notesH).px(14).py(12).gap(14).overflow_y_scrollbar()
+      .child(v_flex().id("questions").w_full().px(14).py(12).gap(14).overflow_y_scrollbar()
+        .when(fill, (el) => el.flex_1().min_h(0)).when(!fill, (el) => el.h(height - HEAD_H - FOOT_H - notesH))
         .when(!a.fields.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("No variables.")))
         .children(a.fields.map(question)))
       .child(this.notes(a, t))

@@ -157,12 +157,31 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
 - **The runs tab**, from the popup's expand icon or the palette's "Pipelines: browse runs": a tab
   of the space shown, named `runs · REPO`, whose only pane is the mod with `{ role: "runs", repo,
   machine, command }`. It shows that repo whatever is focused. A 40px header with "Runs", the repo,
-  how many runs and a refresh icon, then the latest 30 runs of every branch on `background`, as
-  wide rows that also say how long each run took and who started it, and unfold the same way. A
-  "30 more" row at the bottom asks for 30 more, up to the tool's 100. It asks again every 30 s only
-  while a run still runs and the window shows. A second open shows the same tab.
+  how many runs and a refresh icon, which asks for the runs and the pipelines again. Below it two
+  columns on `background`.
+  - On the left, a 380px column with a border on its right: the Branch row and the Pipelines
+    section, the same rows as the popup's. A click on a runnable pipeline shows its form in the
+    column, in place of the list: the popup's form, with the same pills, link toggles, text boxes,
+    run lines, confirmation lines and Run or Deploy, under the rules of **Starting** and **Several
+    values**. `‹ Back` and Esc go back to the list, and there is no Esc label, since there is no
+    popup to close. The form takes the column's full height: the questions scroll in what the
+    notes and the footer leave, and no popup height or room kept for run lines applies.
+  - On the right, the latest 30 runs of every branch, as wide rows that also say how long each
+    run took and who started it, and unfold the same way. A "30 more" row at the bottom asks for
+    30 more, up to the tool's 100.
+
+  The pipelines come from the same list the popup keeps per machine, repo and commit. The tab reads
+  its branch and HEAD locally every 5 s while the window shows, and lists again only when HEAD
+  moved; until this commit's list is there the column says "Loading the pipelines…". A tool that
+  answers `list` with an error shows the error in the column; a tool without the runner fields, or
+  a file without custom pipelines, has no column, and the tab only browses runs as before.
+  After a start, the tab asks for its runs at once, so the new ones show without a refresh, and
+  then again every 30 s while a run still runs and the window shows. A second open shows the same
+  tab.
   A tab rather than a bigger popup or a dialog: an overlay keeps the size it opened with, while
-  the tab follows the window, can sit beside a terminal and stays open while you work.
+  the tab follows the window, can sit beside a terminal and stays open while you work. Pipelines
+  beside the runs rather than above them: the runs keep their full height, and a run started from
+  the form shows on the right while the form is still open.
 - **Answers** are kept per machine, repo and pipeline in shared state `pipelines.answers`, and each
   form starts from them where they're still allowed, else from the defaults. A variable's answer is
   its value, or a list of values when several were picked; an answer kept by an older version is a
@@ -176,7 +195,7 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
 ## Built from
 
 - `mods/pipelines/`: `main.js`, the view in three roles by `props().role`: the chip, the popup and
-  the runs tab; `logic.mjs`, pure: the repo
+  the runs tab, which reuses the popup's rows and form; `logic.mjs`, pure: the repo
   lookup script, parsing the tool's JSON, the form's fields, the command lines and the tab script;
   `test_logic.mjs`; `mod.json` with the three palette entries; and five stroke icons in `icons/`.
   The tab bookkeeping, the lookup of the focused folder, the questions view and the tab script are
@@ -222,5 +241,8 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
 - With a tool that says `run_variables`, a click on a run unfolds it to its variables, asked for
   once; with an older tool the rows have no `▸` and don't unfold. The expand icon opens the runs
   tab with 30 runs, and "30 more" shows 60.
+- The runs tab lists the pipelines on the left with the branch; a click opens the form there, and
+  a start from it shows the new runs on the right without a refresh. With a stand-in whose `list`
+  fails, the column shows the error and the runs still list.
 - Clicking a run's name opens its page in the browser with `open` on this computer, even for a
   repo on another machine. Only an https link is passed.
