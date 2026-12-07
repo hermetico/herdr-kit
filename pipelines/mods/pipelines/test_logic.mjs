@@ -10,6 +10,7 @@ import {
   lineArgs, listArgs, listHeight, listIsCurrent, locateArgs, logLine, missing, parseGitState, parseList, parseLocate, parseStart,
   parseStatus, pillLines, pipelineLine, pipelineRows, quote, runButton, runState, sections, shouldPoll, stateOf, statusArgs,
   stopLine, tabKey, webUrl, PATH_LINE, pipelinesPane, MAX_RUNS, multiFor, takesSeveral, linkable, unlinked, pick, runKey, runLabel, runNotes, runRoom, runsOf, valuesOf, keepVars, moreRuns, parseRunVars, varLines, varsArgs, varsKey, took,
+  stamp,
 } from "./logic.mjs";
 
 // The shape `<cmd> list --json` prints, with the fields that say what `pipeline` can run and what
@@ -430,3 +431,12 @@ assert.deepEqual([took(42), took(593), took(3900), took(null), took(undefined)],
 assert.deepEqual([moreRuns(30), moreRuns(90), moreRuns(100)], [60, 100, 100]);
 
 console.log("ok");
+
+// A run's time: the hour today, the day and hour this year, the day and year before.
+{
+  const now = new Date(2026, 11, 7, 18, 0).getTime();
+  assert.equal(stamp(new Date(2026, 11, 7, 9, 5).toISOString(), now), "09:05");
+  assert.equal(stamp(new Date(2026, 11, 5, 14, 32).toISOString(), now), "5 Dec 14:32");
+  assert.equal(stamp(new Date(2025, 0, 3, 8, 0).toISOString(), now), "3 Jan 2025");
+  assert.equal(stamp("nope", now), "");
+}

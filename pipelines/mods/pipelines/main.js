@@ -12,7 +12,7 @@ import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { checking, closeOverlay, exec, focused, nextCommand, openOverlay, panes, props, run, setShared, shared, spaces, theme, window } from "herdr";
 import {
-  pipelinesPane, answersFor, ago, argv, baseName, branchBlock, chipTip, commandOf, confirmation, deploysTo, describeRun, fieldsOf, formHeight, gitStateArgs, latestOn,
+  pipelinesPane, answersFor, ago, stamp, argv, baseName, branchBlock, chipTip, commandOf, confirmation, deploysTo, describeRun, fieldsOf, formHeight, gitStateArgs, latestOn,
   lineArgs, listArgs, listHeight, listIsCurrent, locateArgs, logLine, missing, notesHeight, parseGitState, parseList, parseLocate,
   MAX_RUNS, multiFor, linkable, unlinked, parseStart, parseStatus, pick, pipelineLine, pipelineRows, runKey, runNotes, runsOf, valuesOf, repoKey, runButton, runState, sections, shouldPoll, SIZE,
   stateOf, statusArgs, stopLine, tabKey, webUrl, keepVars, moreRuns, parseRunVars, RUNS_PAGE, took, varLines, varsArgs, varsKey,
@@ -643,7 +643,10 @@ export default class Pipelines extends View {
       .child(div().flex_none().text_color(t.muted).child(`#${r.build_number}`))
       .child(this.runName(r, t, i))
       .when(Boolean(meta), (el) => el.child(div().flex_none().max_w(220).truncate().text_size(11).text_color(t.dim).child(meta)))
-      .child(div().flex_none().max_w(wide ? 320 : 90).truncate().text_size(11).text_color(t.dim).child(`${r.branch ?? ""}${when ? ` · ${when}` : ""}`))
+      .child(div().flex_initial().min_w(0).max_w(wide ? 320 : 90).truncate().text_size(11).text_color(t.dim).child(r.branch ?? ""))
+      // The time has its own column, so a long branch name never cuts it off. The wide view adds the date.
+      .when(Boolean(when), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim)
+        .child(wide ? `${stamp(r.created_on)} · ${when}` : when)))
       .child(div().id(`log-${i}`).flex_none().px(4).rounded(4).cursor_pointer().text_size(11).text_color(t.muted)
         .hover((s) => s.bg(t.raised).text_color(t.foreground)).tooltip(state === "running" ? "Follow its log in a tab" : "Its log in a tab")
         .on_click((_e, cx) => { cx.stop_propagation?.(); this.log(r); }).child("log"))

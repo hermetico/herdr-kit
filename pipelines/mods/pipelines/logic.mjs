@@ -450,6 +450,19 @@ export function ago(iso, now = Date.now()) {
   return s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
 }
 
+/** When an ISO time was, in local time: "14:32" today, "5 Dec 14:32" this year, else "5 Dec 2025".
+ *  Empty when it can't tell. */
+export function stamp(iso, now = Date.now()) {
+  const d = new Date(Date.parse(iso));
+  if (!Number.isFinite(d.getTime())) return "";
+  const n = new Date(now);
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const day = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  if (d.getFullYear() !== n.getFullYear()) return `${day} ${d.getFullYear()}`;
+  return d.toDateString() === n.toDateString() ? hm : `${day} ${hm}`;
+}
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
 /** What hovering the chip says about a run: "#42 SUCCESSFUL, Run Tests on dev, 5m ago". */
 export function describeRun(r, now = Date.now()) {
   if (!r) return "No runs on this branch yet";

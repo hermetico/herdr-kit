@@ -70,7 +70,8 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
     `dim` row, "N protected" with `▸`, so a repo with many STG and production pipelines still shows
     what can run. A click unfolds them in place, where the rows scroll: each is `dim`, says why on
     hover and can't be clicked.
-  - **Latest runs**, of every branch: a lead mark, `#N`, the pipeline, the branch and age in `dim`,
+  - **Latest runs**, of every branch: a lead mark, `#N`, the pipeline, the branch, cut short when long, and the age in its own `dim` column, so a long
+    branch never hides it,
     a `log` link, and while it runs a stop icon in `ansi1`. The pipeline's name is a link to the
     run's page when the run has an https `url`, underlined on hover. With a tool that gives a
     run's variables, a `▸` in `dim` leads each row, and a click on the row unfolds it: under it,
@@ -167,7 +168,7 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
     popup to close. The form takes the column's full height: the questions scroll in what the
     notes and the footer leave, and no popup height or room kept for run lines applies.
   - On the right, the latest 30 runs of every branch, as wide rows that also say how long each
-    run took and who started it, and unfold the same way. A "30 more" row at the bottom asks for
+    run took, who started it and when, as `14:32 · 3h` today or `5 Dec 14:32 · 2d` before, and unfold the same way. A "30 more" row at the bottom asks for
     30 more, up to the tool's 100.
 
   The pipelines come from the same list the popup keeps per machine, repo and commit. The tab reads
