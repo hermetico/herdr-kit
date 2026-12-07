@@ -526,7 +526,7 @@ export default class Pipelines extends View {
   linkToggle(a, f, runs, t) {
     const on = a.multi.has(f.name);
     return h_flex().id(`link-${f.name}`).flex_none().h(18).px(5).gap(4).items_center().rounded(4).cursor_pointer().text_size(10.5)
-      .bg(on ? t.accent : "transparent").text_color(on ? t.accent_foreground : t.dim)
+      .text_color(on ? t.accent_foreground : t.dim).when(on, (e) => e.bg(t.accent))
       .when(!on, (e) => e.hover((s) => s.bg(t.hover).text_color(t.foreground)))
       .tooltip(on ? "Linked: each value you pick is a run of its own. Click to keep one value." : "Link to pick several values, one run each")
       .on_click((_e, cx) => {
