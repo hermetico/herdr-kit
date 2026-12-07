@@ -14,7 +14,7 @@ import { checking, closeOverlay, exec, focused, nextCommand, openOverlay, panes,
 import {
   answersFor, ago, argv, baseName, branchBlock, chipTip, commandOf, confirmation, deploysTo, describeRun, fieldsOf, formHeight, gitStateArgs, latestOn,
   lineArgs, listArgs, listHeight, listIsCurrent, locateArgs, logLine, missing, notesHeight, parseGitState, parseList, parseLocate,
-  MAX_RUNS, multiFor, parseStart, parseStatus, pick, pipelineLine, pipelineRows, runKey, runNotes, runsOf, valuesOf, repoKey, runButton, runState, sections, shouldPoll, SIZE,
+  MAX_RUNS, multiFor, linkable, unlinked, parseStart, parseStatus, pick, pipelineLine, pipelineRows, runKey, runNotes, runsOf, valuesOf, repoKey, runButton, runState, sections, shouldPoll, SIZE,
   stateOf, statusArgs, stopLine, tabKey, webUrl, keepVars, moreRuns, parseRunVars, RUNS_PAGE, took, varLines, varsArgs, varsKey,
 } from "./logic.mjs";
 
@@ -367,13 +367,14 @@ export default class Pipelines extends View {
   blocked(view) { return branchBlock(view.p?.branch_refusal, this.branch) || view.git?.block || null; }
 
   // The answers a pipeline's form starts from: the ones kept for it, where still allowed.
-  savedAnswers(p, fields) { return answersFor(fields, (shared(ANSWERS) ?? {})[`${this.key()}|${p.name}`], multiFor(p)); }
+  savedAnswers(p, fields) { return answersFor(fields, this.kept(p), true); }
+  kept(p) { return (shared(ANSWERS) ?? {})[`${this.key()}|${p.name}`]; }
 
   // The runs' lines above the button: one per run when there are several, else the hint.
   runLines(view) {
     const fields = view.fields ?? fieldsOf(view.p);
     const answers = view.fields ? this.current() : this.savedAnswers(view.p, fields);
-    return runNotes(fields, multiFor(view.p), runsOf(fields, answers), view.outcomes ?? {});
+    return runNotes(fields, view.multi ?? multiFor(fields, this.kept(view.p)), runsOf(fields, answers), view.outcomes ?? {});
   }
 
   // The lines above the button: the commit line, its warnings, the runs, what blocks it and an error.
@@ -441,7 +442,7 @@ export default class Pipelines extends View {
     const boxes = {};
     // Enter in a box doesn't start: only a click on Run does.
     for (const f of fields.filter((f) => !f.options)) boxes[f.name] = InputState.new({ value: answers[f.name], placeholder: f.default ?? "required" });
-    this.asking = { p, env: deploysTo(p), multi: multiFor(p), fields, answers, boxes, busy: false, error: null, outcomes: {}, git: this.given.git };
+    this.asking = { p, env: deploysTo(p), multi: multiFor(fields, this.kept(p)), fields, answers, boxes, busy: false, error: null, outcomes: {}, git: this.given.git };
     if (!this.asking.git) this.readGitState(this.asking, cx);
     const first = Object.values(boxes)[0];
     if (first) { first.focus(); cx.timer.after(100, () => first.focus()); }
@@ -518,6 +519,24 @@ export default class Pipelines extends View {
       .when(state === "running", (el) => el.child(div().flex_none().size(6).rounded(3).bg(t.working)))
       .when(state === "done", (el) => el.child(div().flex_none().text_color(t.ansi2).child("✓")))
       .when(state === "failed" || state === "stopped", (el) => el.child(div().flex_none().text_color(t.ansi1).child("✗"))));
+  }
+
+  // Beside a pill variable's name: linked, its pills take several values and each one picked is a run
+  // of its own; the count of runs the click would start shows beside it. Unlinked keeps the first value.
+  linkToggle(a, f, runs, t) {
+    const on = a.multi.has(f.name);
+    return h_flex().id(`link-${f.name}`).flex_none().h(18).px(5).gap(4).items_center().rounded(4).cursor_pointer().text_size(10.5)
+      .bg(on ? t.accent : "transparent").text_color(on ? t.accent_foreground : t.dim)
+      .when(!on, (e) => e.hover((s) => s.bg(t.hover).text_color(t.foreground)))
+      .tooltip(on ? "Linked: each value you pick is a run of its own. Click to keep one value." : "Link to pick several values, one run each")
+      .on_click((_e, cx) => {
+        if (a.busy) return;
+        if (on) { a.multi.delete(f.name); a.answers[f.name] = unlinked(f, a.answers[f.name]); }
+        else a.multi.add(f.name);
+        cx.notify();
+      })
+      .child(svg(`${ICON}/${on ? "link" : "unlink"}.svg`).size(11))
+      .when(on, (el) => el.child(`${runs} ${runs === 1 ? "run" : "runs"}`));
   }
 
   pill(id, label, on, onClick, t) {
@@ -702,7 +721,9 @@ export default class Pipelines extends View {
     const all = runsOf(a.fields, this.current()).length;
     const notesH = notesHeight(this.noteCount(a));
     const question = (f) => v_flex().gap(5).flex_none()
-      .child(div().text_size(11.5).text_color(t.dim).child(`${f.name}${f.description ? `: ${f.description}` : ""}${f.default === null && !a.answers[f.name] && f.options ? ", pick one" : ""}`))
+      .child(h_flex().gap(6).items_center()
+        .child(div().flex_initial().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(`${f.name}${f.description ? `: ${f.description}` : ""}${f.default === null && !a.answers[f.name] && f.options ? ", pick one" : ""}`))
+        .when(linkable(f), (el) => el.child(this.linkToggle(a, f, all, t))))
       .child(f.options
         ? h_flex().flex_wrap().gap(4).children(f.options.map((o, n) => this.pill(`pick-${f.name}-${n}`, o, valuesOf(a.answers[f.name]).includes(o),
           () => { if (!a.busy) a.answers[f.name] = pick(f, a.answers[f.name], o, a.multi); }, t)))

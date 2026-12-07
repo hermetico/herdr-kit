@@ -152,9 +152,21 @@ export function fieldsOf(pipeline) {
 /** The most runs one click starts. */
 export const MAX_RUNS = 4;
 
-/** Whether the pipeline's pills can take several values: every pipeline, deploys too. Bitbucket's
- *  deployment concurrency settings decide whether deploys to one environment wait or run together. */
-export const multiFor = (_p) => true;
+/** The variables whose pills take several values: the ones linked with the toggle beside their name.
+ *  A form starts with none linked, except a variable whose kept answer holds several values. Pipelines
+ *  that deploy can link too: Bitbucket's deployment concurrency settings decide whether their deploys
+ *  wait or run together. */
+export const multiFor = (fields, last = {}) =>
+  new Set(fields.filter((f) => f.options?.length > 1 && valuesOf(last?.[f.name]).filter((v) => f.options.includes(v)).length > 1).map((f) => f.name));
+
+/** Whether a variable can be linked: it has two or more pills. */
+export const linkable = (f) => (f?.options?.length ?? 0) > 1;
+
+/** An answer once its variable is unlinked: its first picked value. */
+export const unlinked = (field, answer) => answerOf(valuesOf(answer).slice(0, 1), field.options);
+
+/** Whether a field takes several values: `multi` is true for every field, or a set of names. */
+export const takesSeveral = (multi, f) => Boolean(f?.options) && (multi === true || (multi instanceof Set && multi.has(f.name)));
 
 /** An answer's values: none, one, or the several picked. */
 export const valuesOf = (answer) =>
@@ -174,7 +186,7 @@ export function answersFor(fields, last = {}, multi = false) {
   for (const f of fields) {
     let prev = valuesOf(last?.[f.name]);
     if (f.options) prev = prev.filter((v) => f.options.includes(v));
-    if (!f.options || !multi) prev = prev.slice(0, 1);
+    if (!takesSeveral(multi, f)) prev = prev.slice(0, 1);
     out[f.name] = prev.length ? answerOf(prev, f.options) : f.default ?? "";
   }
   return out;
@@ -183,7 +195,7 @@ export function answersFor(fields, last = {}, multi = false) {
 /** A click on a pill: it becomes the value; where several are allowed it is added, or taken out
  *  when it was picked, but the last picked value stays. */
 export function pick(field, answer, value, multi = false) {
-  if (!multi) return value;
+  if (!takesSeveral(multi, field)) return value;
   const now = valuesOf(answer);
   if (!now.includes(value)) return answerOf([...now, value], field.options);
   return now.length > 1 ? answerOf(now.filter((v) => v !== value), field.options) : answer;
@@ -213,9 +225,9 @@ export function runLabel(fields, runs, run) {
   return differ.map((f) => `${f.name}=${run[f.name]}`).join(", ");
 }
 
-/** Lines the form keeps above its button for the runs, so picking a second value doesn't push the
- *  questions: two where a pill variable has several values to pick from, else none. */
-export const runRoom = (fields, multi) => (multi && fields.some((f) => (f.options?.length ?? 0) > 1) ? 2 : 0);
+/** Lines the form keeps above its button for the runs, so linking a variable doesn't push the
+ *  questions: two where a variable can be linked, else none. A popup can't grow once open. */
+export const runRoom = (fields) => (fields.some(linkable) ? 2 : 0);
 
 /** The lines the runs take above the button: one per run, or one that says there are too many;
  *  with one run, a hint where several could be picked. Never fewer than the room kept for them. */
@@ -231,8 +243,9 @@ export function runNotes(fields, multi, runs, outcomes = []) {
       return o.ok ? { text: `✔ ${label}: started${o.numbers.length ? ` #${o.numbers.join(", #")}` : ""}`, done: true }
         : { text: `✖ ${label}: ${o.error}`, blocked: true };
     });
-  } else lines = runRoom(fields, multi) ? [{ text: "Pick more values to start a run for each.", hint: true }] : [];
-  return { lines, count: Math.max(lines.length, runRoom(fields, multi)) };
+  } else if (!runRoom(fields)) lines = [];
+  else lines = [{ text: multi?.size ? "1 run. Pick more values of a linked variable to add runs." : "Link a variable to start a run for each value you pick.", hint: true }];
+  return { lines, count: Math.max(lines.length, runRoom(fields)) };
 }
 
 // ---- command lines ---------------------------------------------------------------------------

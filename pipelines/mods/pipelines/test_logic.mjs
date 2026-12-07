@@ -9,7 +9,7 @@ import {
   answersFor, ago, argv, branchBlock, chipTip, commandOf, confirmation, deploysTo, describeRun, documents, fieldsOf, formHeight, gitStateArgs, latestOn,
   lineArgs, listArgs, listHeight, listIsCurrent, locateArgs, logLine, missing, parseGitState, parseList, parseLocate, parseStart,
   parseStatus, pillLines, pipelineLine, pipelineRows, quote, runButton, runState, sections, shouldPoll, stateOf, statusArgs,
-  stopLine, tabKey, webUrl, PATH_LINE, MAX_RUNS, multiFor, pick, runKey, runLabel, runNotes, runRoom, runsOf, valuesOf, keepVars, moreRuns, parseRunVars, varLines, varsArgs, varsKey, took,
+  stopLine, tabKey, webUrl, PATH_LINE, MAX_RUNS, multiFor, takesSeveral, linkable, unlinked, pick, runKey, runLabel, runNotes, runRoom, runsOf, valuesOf, keepVars, moreRuns, parseRunVars, varLines, varsArgs, varsKey, took,
 } from "./logic.mjs";
 
 // The shape `<cmd> list --json` prints, with the fields that say what `pipeline` can run and what
@@ -170,8 +170,26 @@ assert.equal(pipelineLine(cmd, "1.1-deploy-dev", devFields, { ...answersFor(devF
   "deploy pipeline '1.1-deploy-dev' --var 'LOCATION=cloud' --var 'VERSION=v2' --var 'MODEL=gamma' --var 'ENCRYPTION=off' --yes --no-wait --json");
 
 // ---- several values: one run per value ----
-// Every pipeline's pills take several values, a pipeline that deploys too.
-assert.deepEqual(list.pipelines.map(multiFor), [true, true, true]);
+// Only linked variables take several values. A form starts with none linked, except a variable whose
+// kept answer holds several values.
+{
+  const [r, s, n] = fieldsOf({ variables: [{ name: "REGION", allowed_values: ["a", "b"] }, { name: "SIZE", allowed_values: ["s", "m"] }, { name: "NOTE" }, { name: "ONE", allowed_values: ["x"] }] });
+  assert.deepEqual([...multiFor([r, s, n], undefined)], []);
+  assert.deepEqual([...multiFor([r, s, n], { REGION: ["a", "b"], SIZE: "s", NOTE: ["p", "q"] })], ["REGION"]);
+  assert.deepEqual([...multiFor([r], { REGION: ["a", "gone"] })], []); // one value still allowed: not linked
+  assert.equal(linkable(r), true);
+  assert.equal(linkable(n), false);
+  assert.equal(linkable(fieldsOf({ variables: [{ name: "ONE", allowed_values: ["x"] }] })[0]), false);
+  const only = new Set(["REGION"]);
+  assert.equal(takesSeveral(only, r), true);
+  assert.equal(takesSeveral(only, s), false);
+  assert.deepEqual(pick(r, "a", "b", only), ["a", "b"]);
+  assert.equal(pick(s, "s", "m", only), "m"); // an unlinked variable's click replaces, as before
+  assert.equal(unlinked(r, ["a", "b"]), "a");
+  assert.equal(unlinked(r, "b"), "b");
+  assert.equal(runRoom([s]), 2);
+  assert.equal(runRoom([n]), 0);
+}
 const suite = fieldsOf({ variables: [
   { name: "REGION", default: "north", allowed_values: ["north", "south", "east"] },
   { name: "SIZE", default: "s", allowed_values: ["s", "m"] },
@@ -219,12 +237,12 @@ assert.equal(runKey({ B: "1", A: "2" }), runKey({ A: "2", B: "1" }));
 
 // The lines above the button: room for two kept where several can be picked, so the form doesn't
 // shift; a hint with one run; one line per run with several; one line when there are too many.
-assert.equal(runRoom(suite, true), 2);
-assert.equal(runRoom(suite, false), 0);
-assert.equal(runRoom(fields.slice(1), true), 0); // no pills: nothing to pick several of
-assert.deepEqual(runNotes(suite, false, runsOf(suite, { REGION: "north" })), { lines: [], count: 0 });
-assert.deepEqual(runNotes(suite, true, runsOf(suite, { REGION: "north" })).count, 2);
-assert.equal(runNotes(suite, true, runsOf(suite, { REGION: "north" })).lines[0].hint, true);
+assert.equal(runRoom(suite), 2);
+assert.equal(runRoom(fields.slice(1)), 0); // no pills: nothing to link
+assert.deepEqual(runNotes(fields.slice(1), new Set(), runsOf(fields.slice(1), {})), { lines: [], count: 0 });
+assert.deepEqual(runNotes(suite, new Set(), runsOf(suite, { REGION: "north" })).count, 2);
+assert.match(runNotes(suite, new Set(), runsOf(suite, { REGION: "north" })).lines[0].text, /^Link a variable/);
+assert.match(runNotes(suite, new Set(["REGION"]), runsOf(suite, { REGION: "north" })).lines[0].text, /^1 run/);
 assert.deepEqual(runNotes(suite, true, runsOf(suite, two)).lines.map((l) => l.text), ["Run 1: REGION=north", "Run 2: REGION=east"]);
 assert.equal(runNotes(suite, true, four).count, 4);
 assert.deepEqual(runNotes(suite, true, runsOf(suite, { REGION: ["north", "south", "east"], SIZE: ["s", "m"] })),

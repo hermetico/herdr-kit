@@ -81,13 +81,14 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
 - **The form**, a popup of its own size when a pipeline is clicked. A 40px header: `‹ Back` to the
   list, the pipeline's name semibold, and Esc, which closes the popup. Then each variable: its name
   and description in 11.5px `dim`, and its allowed values as pills, protected values left out, with
-  the default picked; or a 28px text box with the default filled. In a pipeline that doesn't deploy,
-  a click on another pill adds it, picked pills are all on `accent`, and a click on a picked one
+  the default picked; or a 28px text box with the default filled. A click on a pill picks it; once its
+  variable is linked, see Several values, a click on another pill adds it, picked pills are all on `accent`, and a click on a picked one
   takes it out, but the last picked value stays. A pipeline without variables says
   so in one line. Above the footer, 18px lines in `muted`: "Runs on BRANCH at SHORTSHA" for a test
   pipeline, "Deploys to ENV from BRANCH at SHORTSHA" for one that deploys. Then any warning in
-  `ansi3`, then the runs: with one, "Pick more values to start a run for each." in `dim` where
-  pills can take several; with several, "Run N: NAME=value" per run, naming only the variables
+  `ansi3`, then the runs: with one, a hint in `dim` where a variable can be linked, "Link a variable
+  to start a run for each value you pick." or, once one is linked, "1 run. Pick more values of a
+  linked variable to add runs."; with several, "Run N: NAME=value" per run, naming only the variables
   whose values differ; past four, one line in `blocked` saying so. Then what blocks the run in
   `blocked`, and a failed start's message in `blocked`. A 48px
   footer always holds the button, Run or Deploy, "Run 2" when it starts two, and never scrolls away. It is `dim` and says what's
@@ -117,12 +118,16 @@ and `pipx` install tools, goes on PATH first. The mod uses only this contract:
   run's line says `✔ started #N` in `ansi2` or `✖` and the tool's message in `blocked`, and the
   error line says how many started. Nothing is retried on its own; a second click starts only the
   runs that didn't start. With one run, a failure shows only the tool's message, as before.
-- **Several values:** one run per picked value, and with several variables of several values one
+- **Several values:** only for a linked variable. Beside the name of a variable with two or more
+  pills, a small link toggle: unlinked, a broken link in `dim`, and its pills take one value as
+  before; linked, an `accent` chip with a link and the count of runs the click would start, such as
+  "2 runs", and its pills take several. Unlinking keeps the first picked value. A form starts with
+  nothing linked, except a variable whose kept answer holds several values. One run per picked value, and with several variables of several values one
   run per combination, at most four a click: enough for two values of two variables, and few
   enough that their lines fit above the button. Past four the button is `dim` and says so rather
   than starting a part of them. A pipeline that deploys takes several values too, each run its own
   deployment to the same environment. Whether those run together or wait for each other is up to the
-  repo's deployment concurrency settings in Bitbucket. A form whose pills can take several keeps
+  repo's deployment concurrency settings in Bitbucket. A form with a variable that can be linked keeps
   room for two run lines from the start, since a popup can't grow once open; three or four runs make
   the questions scroll.
 - **What the click confirms:** read locally with `git`, no fetch: the branch, HEAD, origin's commit
