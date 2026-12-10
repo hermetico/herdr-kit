@@ -251,6 +251,62 @@ assert.deepEqual(shape(plan(item("compound", "Both"), pctx)), ["api~", "web~", "
 assert.deepEqual(shape(plan(item("compound", "Prepared"), pctx)), ["gen", "Tool<0", "Tool<0"]);
 assert.match(plan(item("compound", "Broken"), pctx).unsupported, /no configuration called "Nope"/);
 
+// A background task inside a sequence: VS Code moves on once it's ready, so it gets its own pane,
+// started once the steps before it ended well, and the sequence goes on.
+const seq = fromVscode("/home/alex/acme", { tasks: [
+  { label: "db", type: "shell", command: "db up" },
+  { label: "migrate", type: "shell", command: "db migrate" },
+  { label: "api", type: "shell", command: "serve api", isBackground: true },
+  { label: "web", type: "shell", command: "serve web", isBackground: true },
+  { label: "boot", type: "shell", command: "serve boot", isBackground: true, dependsOn: "migrate" },
+  { label: "stack", dependsOn: ["db", "migrate", "api", "web"], dependsOrder: "sequence" },
+  { label: "api-only", dependsOn: ["db", "migrate", "api"], dependsOrder: "sequence" },
+  { label: "api-first", dependsOn: ["api", "db"], dependsOrder: "sequence" },
+  { label: "api-then", dependsOn: ["db", "api", "migrate"], dependsOrder: "sequence", type: "shell", command: "make seed" },
+  { label: "one-server", dependsOn: "api", type: "shell", command: "make check" },
+  { label: "nested-bg", dependsOn: ["db", "boot"], dependsOrder: "sequence" },
+  { label: "plain-seq", dependsOn: ["db", "migrate"], dependsOrder: "sequence" },
+  { label: "wide", dependsOn: ["db", "api", "web", "boot", "api"], dependsOrder: "sequence" },
+] });
+const sctx = { ...seq, os: "linux", home: null };
+const splan = (name) => plan({ kind: "task", name, cfg: seq.tasks.find((t) => t.label === name) }, sctx);
+const sshape = (p) => p.panes.map((x) => `${x.name}[${x.steps.map((st) => st.mark ? `#${st.mark}` : st.line).join(";")}]${x.waits.length ? `<${x.waits.map((w) => typeof w === "number" ? w : `${w.pane}.${w.mark}`).join(",")}` : ""}`);
+assert.deepEqual(sshape(splan("stack")), ["stack[db up;db migrate;#1]", "api[serve api]<0.1", "web[serve web]<0.1"]);
+assert.equal(splan("stack").panes[1].waitNames, "migrate");
+assert.deepEqual(sshape(splan("api-only")), ["api-only[db up;db migrate;#1]", "api[serve api]<0.1"]);
+assert.deepEqual(sshape(splan("api-first")), ["api-first[db up]", "api[serve api]"]); // first in line: at once
+assert.deepEqual(sshape(splan("api-then")), ["api-then[db up;#1;db migrate;make seed]", "api[serve api]<0.1"]);
+assert.deepEqual(sshape(splan("one-server")), ["one-server[make check]", "api[serve api]"]);
+assert.deepEqual(sshape(splan("nested-bg")), ["nested-bg[db up;#1]", "boot[db migrate;serve boot]<0.1"]);
+assert.deepEqual(sshape(splan("plain-seq")), ["plain-seq[db up;db migrate]"]); // no background task: one pane, as before
+assert.equal(splan("wide").panes.length, 1); // five panes: past the cap, one pane in order
+// In a compound or behind a parallel parent, the marks move along with their pane.
+const host = fromVscode("/home/alex/acme", { tasks: [...seq.tasks, { label: "both", dependsOn: ["migrate", "api-only"] }] });
+const hplan = plan({ kind: "task", name: "both", cfg: null }, { ...host, os: "linux", home: null });
+assert.deepEqual(sshape(hplan), ["migrate[db migrate]", "api-only[db up;db migrate;#1]", "api[serve api]<1.1"]);
+
+// A mark's pane failing before the mark: the waiting pane stops waiting and doesn't run.
+{
+  const t2 = execFileSync("mktemp", ["-d"]).toString().trim();
+  const go = (pane, index) => {
+    const [sh, c, script] = paneArgv(pane, index, "m1", 2);
+    const env = { ...process.env, TMPDIR: t2 }; delete env.HC_TERMINAL_ID;
+    return execFileSync(sh, [c, script], { input: "\n", env }).toString();
+  };
+  const st = (line) => ({ cwd: t2, env: [], line });
+  assert.match(go({ name: "lane", steps: [st("true"), { mark: 1 }, st("echo after")], waits: [] }, 0), /after[\s\S]*lane finished/);
+  assert.equal(execFileSync("cat", [`${t2}/herdr-tasks/m1/0.1`]).toString(), "0");
+  assert.match(go({ name: "srv", steps: [st("echo served")], waits: [{ pane: 0, mark: 1, after: "x" }], waitNames: "x" }, 1), /served/);
+  const t3 = execFileSync("mktemp", ["-d"]).toString().trim();
+  const go3 = (pane, index) => {
+    const [sh, c, script] = paneArgv(pane, index, "m2", 2);
+    const env = { ...process.env, TMPDIR: t3 }; delete env.HC_TERMINAL_ID;
+    return execFileSync(sh, [c, script], { input: "\n", env }).toString();
+  };
+  assert.match(go3({ name: "lane", steps: [st("false"), { mark: 1 }], waits: [] }, 0), /lane failed/);
+  assert.match(go3({ name: "srv", steps: [st("echo served")], waits: [{ pane: 0, mark: 1, after: "x" }] }, 1), /Not run/);
+}
+
 // The splits: two side by side, three as one and two stacked, four as a grid.
 assert.deepEqual(splits(1), []);
 assert.deepEqual(splits(2), [{ from: 0, direction: "right" }]);

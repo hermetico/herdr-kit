@@ -340,7 +340,8 @@ export function configSteps(cfg, ctx) {
 
 // ---- panes: what runs side by side --------------------------------------------------------------
 // A pane is { name, steps, waits, background }: its steps run in order, after the panes in `waits`
-// ended well. Parallel dependsOn, VS Code's default, gives each dependency its own pane, and a
+// ended well. A wait is a pane's index, or { pane, mark, after } for a point inside that pane: the
+// pane reaches it once the steps before it, the task `after`, ended well. A step { mark } is that point. Parallel dependsOn, VS Code's default, gives each dependency its own pane, and a
 // compound each configuration. A task's own command, or a configuration's, after dependencies that
 // split into several panes gets a pane of its own that waits for them: VS Code runs it once they
 // finished, or once a background one says it's ready, which the mod can't see, so it doesn't wait for
@@ -352,11 +353,57 @@ export const MAX_PANES = 4;
 
 const one = (name, steps, background = false) => ({ panes: [{ name, steps, waits: [], background }], done: background ? [] : [0] });
 
+/** A wait moved along by `at` panes. */
+const shift = (w, at) => (typeof w === "number" ? w + at : { ...w, pane: w.pane + at });
+
 /** Adds `sub`'s panes after `panes`, its waits moved along, and returns its done panes moved along. */
 function append(panes, sub, waitFirst = []) {
   const at = panes.length;
-  for (const p of sub.panes) panes.push({ ...p, waits: p.waits.length ? p.waits.map((i) => i + at) : [...waitFirst] });
+  for (const p of sub.panes) panes.push({ ...p, waits: p.waits.length ? p.waits.map((w) => shift(w, at)) : [...waitFirst] });
   return sub.done.map((i) => i + at);
+}
+
+const isBackground = (label, ctx) => {
+  const raw = ctx.tasks.find((t) => t?.label === label);
+  return Boolean(raw && forPlatform(raw, ctx.os).isBackground === true);
+};
+
+/** A sequence with background tasks in it: VS Code moves past a background task once it is ready,
+ *  so each one gets its own pane, started when the sequence reaches it, and the sequence goes on in
+ *  its own pane at once, as the mod can't see the ready signal. The other tasks run in order in the
+ *  first pane, with the task's own command last. null when no dependency is a background task, so
+ *  the sequence keeps one pane, as before. */
+function sequencePanes(label, task, deps, ctx, seen) {
+  if (!deps.some((d) => isBackground(depName(d), ctx))) return null;
+  const lane = [];
+  const servers = [];
+  let marks = 0, last = null;
+  for (const dep of deps) {
+    const name = depName(dep);
+    if (isBackground(name, ctx)) {
+      const sub = taskPanes(name, ctx, new Set([...seen, label]));
+      if (sub.unsupported) return sub;
+      // Started once the steps before it ended well: a mark in the first pane, or at once.
+      let at = [];
+      // Two background tasks in a row share the mark: nothing ran between them.
+      if (lane.length) {
+        if (!lane[lane.length - 1].mark) lane.push({ mark: ++marks });
+        at = [{ pane: 0, mark: marks, after: last }];
+      }
+      servers.push({ sub, at });
+      continue;
+    }
+    const s = taskSteps(name, ctx, new Set([...seen, label]));
+    if (s.unsupported) return s;
+    lane.push(...s.steps);
+    last = name;
+  }
+  const own = taskSteps(label, ctx, new Set(seen), true);
+  if (own.unsupported && own.unsupported !== "task without a command") return own;
+  if (!own.unsupported) lane.push(...own.steps);
+  const panes = lane.some((x) => !x.mark) ? [{ name: label, steps: lane, waits: [], background: task.isBackground === true }] : [];
+  for (const { sub, at } of servers) append(panes, sub, panes.length ? at : []);
+  return { panes, done: panes.length && panes[0].name === label && task.isBackground !== true ? [0] : [] };
 }
 
 /** A task's panes and the ones it is done with, or { unsupported }. */
@@ -371,7 +418,13 @@ export function taskPanes(label, ctx, seen = new Set()) {
     const s = taskSteps(label, ctx, new Set(seen));
     return s.unsupported ? s : one(label, s.steps, background);
   };
-  if (!deps.length || (deps.length > 1 && task.dependsOrder === "sequence")) return flat();
+  if (!deps.length) return flat();
+  const ownCommand = !taskSteps(label, ctx, new Set(seen), true).unsupported;
+  // A sequence, or one background dependency before the task's own command: in order, with each
+  // background task in a pane of its own.
+  if ((deps.length > 1 && task.dependsOrder === "sequence") || (deps.length === 1 && ownCommand && isBackground(depName(deps[0]), ctx))) {
+    return sequencePanes(label, task, deps, ctx, seen) ?? flat();
+  }
   const subs = [];
   for (const dep of deps) {
     const sub = taskPanes(depName(dep), ctx, new Set([...seen, label]));
@@ -457,7 +510,8 @@ export function plan(item, ctx) {
   if (split.panes.length > MAX_PANES) {
     return { ...single, note: `${split.panes.length} parts run side by side in VS Code; past ${MAX_PANES} they run in one pane, one after another` };
   }
-  const panes = split.panes.map((p) => (p.waits.length ? { ...p, waitNames: p.waits.map((i) => split.panes[i].name).join(", ") } : p));
+  const named = (w) => (typeof w === "number" ? split.panes[w].name : w.after);
+  const panes = split.panes.map((p) => (p.waits.length ? { ...p, waitNames: p.waits.map(named).join(", ") } : p));
   return { steps: flat.steps, panes, note: null };
 }
 
@@ -530,19 +584,21 @@ export function paneArgv(pane, index, id, total) {
   const n = quote(pane.name);
   const title = (mark) => titleLine(mark, n);
   const d = `"$d"`;
-  const waits = pane.waits.map(String);
+  // A wait's file, and the file that says its pane ended: a mark never comes when the steps before
+  // it failed, so a waiting pane also stops waiting when that pane ends.
+  const files = pane.waits.map((w) => (typeof w === "number" ? [`${w}`, `${w}`] : [`${w.pane}.${w.mark}`, `${w.pane}`]));
   const script = [
     `d="\${TMPDIR:-/tmp}/herdr-tasks/${runId(id)}"`,
     `mkdir -p ${d}`,
     title(MARK.running),
     `printf '\\033[1m▶ %s\\033[0m  \\033[2m%s of %s\\033[0m\\n' ${n} ${index + 1} ${total}`,
-    ...(waits.length ? [
-      `printf '\\033[2mWaiting for %s to finish\\033[0m\\n' ${quote(pane.waitNames ?? `${waits.length} other panes`)}`,
-      `for f in ${waits.join(" ")}; do while [ ! -f "$d/$f" ]; do sleep 1; done; done`,
-      `bad=; for f in ${waits.join(" ")}; do [ "$(cat "$d/$f")" = 0 ] || bad=1; done`,
-    ] : [`bad=`]),
+    `bad=`,
+    ...(files.length ? [
+      `printf '\\033[2mWaiting for %s to finish\\033[0m\\n' ${quote(pane.waitNames ?? `${files.length} other panes`)}`,
+      ...files.map(([f, end]) => `while [ ! -f "$d/${f}" ] && [ ! -f "$d/${end}" ]; do sleep 1; done; [ "$(cat "$d/${f}" 2>/dev/null)" = 0 ] || bad=1`),
+    ] : []),
     `if [ -n "$bad" ]; then printf '\\n\\033[31mNot run: a pane it waits for failed.\\033[0m\\n'; status=1;`,
-    `else ${pane.steps.map((s) => `(${stepLine(s)})`).join(" && ")}; status=$?; fi`,
+    `else ${pane.steps.map((s) => (s.mark ? `printf 0 > "$d/${index}.${s.mark}"` : `(${stepLine(s)})`)).join(" && ")}; status=$?; fi`,
     `printf %s "$status" > "$d/${index}"`,
     `if [ "$status" -eq 0 ]; then ${title(MARK.done)}; printf '\\n\\033[32m✔ %s finished\\033[0m\\n' ${n};`,
     `else ${title(MARK.failed)}; printf '\\n\\033[31m✖ %s failed, exit %s\\033[0m\\n' ${n} "$status"; fi`,
