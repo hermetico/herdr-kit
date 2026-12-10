@@ -57,6 +57,7 @@ export function fromVscode(root, tasksJson, launchJson) {
     folders: {},
     tasks: Array.isArray(tasksJson?.tasks) ? tasksJson.tasks : [],
     configs: Array.isArray(launchJson?.configurations) ? launchJson.configurations : [],
+    compounds: Array.isArray(launchJson?.compounds) ? launchJson.compounds : [],
     inputs: inputsOf(tasksJson?.inputs, launchJson?.inputs),
   };
 }
@@ -81,17 +82,24 @@ export function fromWorkspace(path, data) {
     folders,
     tasks: Array.isArray(data?.tasks?.tasks) ? data.tasks.tasks : [],
     configs: Array.isArray(data?.launch?.configurations) ? data.launch.configurations : [],
+    compounds: Array.isArray(data?.launch?.compounds) ? data.launch.compounds : [],
     inputs: inputsOf(data?.tasks?.inputs, data?.launch?.inputs),
     settings: data?.settings && typeof data.settings === "object" ? data.settings : {},
   };
 }
 
-/** The rows a source offers: launch configurations, then tasks without `hide`. */
+/** The rows a source offers: launch configurations, then compounds, then tasks without `hide`. */
 export function items(src) {
   const configs = src.configs.map((cfg) => ({ kind: "config", name: String(cfg?.name ?? "unnamed"), detail: null, cfg }));
+  const compounds = (src.compounds ?? []).filter((c) => c && !c.presentation?.hidden)
+    .map((cfg) => ({ kind: "compound", name: String(cfg.name ?? "unnamed"), detail: null, cfg }));
   const tasks = src.tasks.filter((t) => t && !t.hide).map((cfg) => ({ kind: "task", name: String(cfg.label ?? "unnamed"), detail: cfg.detail ?? null, cfg }));
-  return [...configs, ...tasks];
+  return [...configs, ...compounds, ...tasks];
 }
+
+/** A compound's configurations by name: an entry is a name, or { name, folder }. */
+const compoundConfigs = (compound, ctx) => [].concat(compound?.configurations ?? [])
+  .map((c) => (typeof c === "string" ? c : c?.name)).map((n) => ({ name: String(n), cfg: ctx.configs.find((x) => x?.name === n) ?? null }));
 
 // ---- turning an item into shell steps ----------------------------------------------------------
 // A step is { cwd, env: [[name, value]], envFile, line }. Steps run in order; the first failure stops them.
@@ -129,10 +137,13 @@ function itemStrings(item, ctx) {
     seen.add(task);
     for (const dep of [].concat(task.dependsOn ?? [])) visit(ctx.tasks.find((t) => t?.label === (typeof dep === "string" ? dep : dep?.label ?? dep?.task)));
     if (task.preLaunchTask) visit(ctx.tasks.find((t) => t?.label === task.preLaunchTask));
-    const { dependsOn: _d, preLaunchTask: _p, ...own } = task;
+    const { dependsOn: _d, preLaunchTask: _p, configurations: _c, ...own } = task;
     out.push(...strings(own));
   };
-  visit(item.cfg);
+  if (item.kind === "compound") {
+    if (item.cfg?.preLaunchTask) visit(ctx.tasks.find((t) => t?.label === item.cfg.preLaunchTask));
+    for (const c of compoundConfigs(item.cfg, ctx)) visit(c.cfg);
+  } else visit(item.cfg);
   return out;
 }
 
@@ -205,8 +216,10 @@ function forPlatform(task, os) {
 const envOf = (env, r) => Object.entries(env ?? {}).filter(([k]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k)).map(([k, v]) => [k, r(String(v))]);
 const unsupported = (why) => ({ unsupported: why });
 
-/** Steps for a task, its dependsOn first, or { unsupported }. */
-export function taskSteps(label, ctx, seen = new Set()) {
+const depName = (dep) => (typeof dep === "string" ? dep : dep?.label ?? dep?.task);
+
+/** Steps for a task, its dependsOn first, or { unsupported }. `ownOnly` leaves its dependsOn out. */
+export function taskSteps(label, ctx, seen = new Set(), ownOnly = false) {
   const raw = ctx.tasks.find((t) => t?.label === label);
   if (!raw) return unsupported(`no task called "${label}"`);
   if (seen.has(label)) return unsupported(`"${label}" depends on itself`);
@@ -214,8 +227,9 @@ export function taskSteps(label, ctx, seen = new Set()) {
   const task = forPlatform(raw, ctx.os);
   const r = resolver(ctx);
   const steps = [];
-  for (const dep of [].concat(task.dependsOn ?? [])) {
-    const d = taskSteps(typeof dep === "string" ? dep : dep?.label ?? dep?.task, ctx, seen);
+  for (const dep of ownOnly ? [] : [].concat(task.dependsOn ?? [])) {
+    // `seen` is the path down to here: two tasks may share a dependency without a loop.
+    const d = taskSteps(depName(dep), ctx, new Set(seen));
     if (d.unsupported) return d;
     steps.push(...d.steps);
   }
@@ -278,6 +292,10 @@ export function taskSteps(label, ctx, seen = new Set()) {
   return { steps };
 }
 
+/** A configuration's `args`: a list, each word quoted, or one string, which VS Code passes to the
+ *  shell as a command line, so it goes in as written. */
+const argWords = (a, r) => (Array.isArray(a) ? words(a.map(r)) : typeof a === "string" ? r(a) : "");
+
 /** Steps for a launch configuration (run without a debugger), its preLaunchTask first, or { unsupported }. */
 export function configSteps(cfg, ctx) {
   const r = resolver(ctx);
@@ -305,7 +323,7 @@ export function configSteps(cfg, ctx) {
     line = r(cfg.command);
   } else if (type === "node" || type === "pwa-node") {
     if (!cfg.program && !cfg.runtimeArgs) return unsupported("node without a program");
-    line = [quote(r(cfg.runtimeExecutable) || "node"), words(cfg.runtimeArgs?.map(r)), cfg.program ? quote(r(cfg.program)) : "", words(cfg.args?.map(r))].filter(Boolean).join(" ");
+    line = [quote(r(cfg.runtimeExecutable) || "node"), argWords(cfg.runtimeArgs, r), cfg.program ? quote(r(cfg.program)) : "", argWords(cfg.args, r)].filter(Boolean).join(" ");
   } else if (type === "python" || type === "debugpy") {
     const target = cfg.module ? `-m ${quote(r(cfg.module))}` : cfg.program ? quote(r(cfg.program)) : null;
     if (!target) return unsupported("python without a program or module");
@@ -313,15 +331,153 @@ export function configSteps(cfg, ctx) {
     // workspace's python.defaultInterpreterPath, else a venv in the folder, else python3.
     const chosen = r(cfg.python) || r(ctx.settings?.["python.defaultInterpreterPath"]);
     const py = chosen ? quote(chosen) : `"\${py:-python3}"`;
-    line = [chosen ? "" : `py=$(ls .venv/bin/python .venv*/bin/python venv/bin/python 2>/dev/null | head -n1) &&`, py, target, words(cfg.args?.map(r))].filter(Boolean).join(" ");
+    line = [chosen ? "" : `py=$(ls .venv/bin/python .venv*/bin/python venv/bin/python 2>/dev/null | head -n1) &&`, py, target, argWords(cfg.args, r)].filter(Boolean).join(" ");
   } else {
     return unsupported(`"${type || "unknown"}" configurations need VS Code's debugger`);
   }
   return { steps: [...before, { cwd, env, envFile, line }] };
 }
 
-/** An item's steps, or { unsupported }. */
-export const plan = (item, ctx) => (item.kind === "task" ? taskSteps(item.name, ctx) : configSteps(item.cfg, ctx));
+// ---- panes: what runs side by side --------------------------------------------------------------
+// A pane is { name, steps, waits, background }: its steps run in order, after the panes in `waits`
+// ended well. Parallel dependsOn, VS Code's default, gives each dependency its own pane, and a
+// compound each configuration. A task's own command, or a configuration's, after dependencies that
+// split into several panes gets a pane of its own that waits for them: VS Code runs it once they
+// finished, or once a background one says it's ready, which the mod can't see, so it doesn't wait for
+// background panes. dependsOrder "sequence" keeps one pane, in order, as do one dependency that is a
+// single pane and everything past MAX_PANES.
+
+/** The most panes an item's tab splits into. */
+export const MAX_PANES = 4;
+
+const one = (name, steps, background = false) => ({ panes: [{ name, steps, waits: [], background }], done: background ? [] : [0] });
+
+/** Adds `sub`'s panes after `panes`, its waits moved along, and returns its done panes moved along. */
+function append(panes, sub, waitFirst = []) {
+  const at = panes.length;
+  for (const p of sub.panes) panes.push({ ...p, waits: p.waits.length ? p.waits.map((i) => i + at) : [...waitFirst] });
+  return sub.done.map((i) => i + at);
+}
+
+/** A task's panes and the ones it is done with, or { unsupported }. */
+export function taskPanes(label, ctx, seen = new Set()) {
+  const raw = ctx.tasks.find((t) => t?.label === label);
+  if (!raw) return unsupported(`no task called "${label}"`);
+  if (seen.has(label)) return unsupported(`"${label}" depends on itself`);
+  const task = forPlatform(raw, ctx.os);
+  const deps = [].concat(task.dependsOn ?? []);
+  const background = task.isBackground === true;
+  const flat = () => {
+    const s = taskSteps(label, ctx, new Set(seen));
+    return s.unsupported ? s : one(label, s.steps, background);
+  };
+  if (!deps.length || (deps.length > 1 && task.dependsOrder === "sequence")) return flat();
+  const subs = [];
+  for (const dep of deps) {
+    const sub = taskPanes(depName(dep), ctx, new Set([...seen, label]));
+    if (sub.unsupported) return sub;
+    subs.push(sub);
+  }
+  if (subs.length === 1 && subs[0].panes.length === 1) return flat();
+  const own = taskSteps(label, ctx, new Set(seen), true);
+  const panes = [];
+  const done = subs.flatMap((sub) => append(panes, sub));
+  if (own.unsupported) return own.unsupported === "task without a command" ? { panes, done } : own;
+  panes.push({ name: label, steps: own.steps, waits: done, background });
+  return { panes, done: background ? [] : [panes.length - 1] };
+}
+
+/** A configuration's panes: its preLaunchTask's, then its own program, or { unsupported }. */
+function configPanes(cfg, ctx) {
+  const name = String(cfg?.name ?? "unnamed");
+  const pre = cfg?.preLaunchTask ? taskPanes(cfg.preLaunchTask, ctx) : null;
+  if (!pre || pre.unsupported || pre.panes.length === 1) {
+    const s = configSteps(cfg, ctx);
+    return s.unsupported ? s : one(name, s.steps);
+  }
+  const own = configSteps({ ...cfg, preLaunchTask: undefined }, ctx);
+  // A Docker launch only attaches VS Code's debugger to what its preLaunchTask starts.
+  if (cfg.type === "docker") return pre;
+  if (own.unsupported) return own;
+  const panes = [];
+  const done = append(panes, pre);
+  panes.push({ name, steps: own.steps, waits: done, background: false });
+  return { panes, done: [panes.length - 1] };
+}
+
+/** A compound's panes: its preLaunchTask's, then each configuration's, which wait for it. */
+function compoundPanes(compound, ctx) {
+  const panes = [];
+  let first = [];
+  if (compound?.preLaunchTask) {
+    const pre = taskPanes(compound.preLaunchTask, ctx);
+    if (pre.unsupported) return unsupported(`preLaunchTask: ${pre.unsupported}`);
+    first = append(panes, pre);
+  }
+  const list = compoundConfigs(compound, ctx);
+  if (!list.length) return unsupported("compound without configurations");
+  for (const c of list) {
+    if (!c.cfg) return unsupported(`no configuration called "${c.name}"`);
+    const sub = configPanes(c.cfg, ctx);
+    if (sub.unsupported) return unsupported(`${c.name}: ${sub.unsupported}`);
+    append(panes, sub, first);
+  }
+  return { panes, done: [] };
+}
+
+/** Every step of an item in one pane, in order: an item of one pane, and the fallback past MAX_PANES. */
+function flatSteps(item, ctx) {
+  if (item.kind === "task") return taskSteps(item.name, ctx);
+  if (item.kind === "config") return configSteps(item.cfg, ctx);
+  const steps = [];
+  if (item.cfg?.preLaunchTask) {
+    const pre = taskSteps(item.cfg.preLaunchTask, ctx);
+    if (pre.unsupported) return unsupported(`preLaunchTask: ${pre.unsupported}`);
+    steps.push(...pre.steps);
+  }
+  for (const c of compoundConfigs(item.cfg, ctx)) {
+    if (!c.cfg) return unsupported(`no configuration called "${c.name}"`);
+    const s = configSteps(c.cfg, ctx);
+    if (s.unsupported) return unsupported(`${c.name}: ${s.unsupported}`);
+    steps.push(...s.steps);
+  }
+  return { steps };
+}
+
+/** An item's plan: { steps, panes, note }, or { unsupported }. `steps` are all of them in order;
+ *  `panes` has one pane for an item that runs one process, as before. Past MAX_PANES the item runs
+ *  in one pane, in order, and `note` says so. */
+export function plan(item, ctx) {
+  const flat = flatSteps(item, ctx);
+  if (flat.unsupported) return flat;
+  const split = item.kind === "task" ? taskPanes(item.name, ctx) : item.kind === "config" ? configPanes(item.cfg, ctx) : compoundPanes(item.cfg, ctx);
+  if (split.unsupported) return split;
+  const single = { steps: flat.steps, panes: [{ name: item.name, steps: flat.steps, waits: [], background: false }], note: null };
+  if (split.panes.length <= 1) return single;
+  if (split.panes.length > MAX_PANES) {
+    return { ...single, note: `${split.panes.length} parts run side by side in VS Code; past ${MAX_PANES} they run in one pane, one after another` };
+  }
+  const panes = split.panes.map((p) => (p.waits.length ? { ...p, waitNames: p.waits.map((i) => split.panes[i].name).join(", ") } : p));
+  return { steps: flat.steps, panes, note: null };
+}
+
+/** How a tab of n panes is split, in order: each split names the pane it splits by its index and the
+ *  new pane takes the next index. Two side by side; three as one on the left and two stacked on the
+ *  right; four as a grid. */
+export function splits(n) {
+  if (n === 2) return [{ from: 0, direction: "right" }];
+  if (n === 3) return [{ from: 0, direction: "right" }, { from: 1, direction: "down" }];
+  if (n === 4) return [{ from: 0, direction: "right" }, { from: 0, direction: "down" }, { from: 1, direction: "down" }];
+  return [];
+}
+
+/** The item's state from its panes' titles: failed when any pane failed, so a failure shows even
+ *  while others still run; else running while any runs; else finished. null when it has none. */
+export function tabState(titles) {
+  const states = titles.map((t) => stateOf(t) ?? "running");
+  if (!states.length) return null;
+  return states.includes("failed") ? "failed" : states.includes("running") ? "running" : "done";
+}
 
 // The terminal title marks a run's state, so the mod can read it from panes() without polling.
 export const MARK = { running: "▶", done: "✔", failed: "✖" };
@@ -332,23 +488,29 @@ export function stateOf(title) {
   return null;
 }
 
+/** One step as a shell line: its folder, env file and variables, then its command. */
+const stepLine = (s) => [
+  `cd ${quote(s.cwd)}`,
+  ...(s.envFile ? [`set -a`, `. ${quote(s.envFile)}`, `set +a`] : []),
+  ...s.env.map(([k, v]) => `export ${k}=${quote(v)}`),
+  s.line,
+].join(" && ");
+
+/** Sets the terminal's title to the mark and the quoted name, which the mod reads back. */
+const titleLine = (mark, quotedName) => `printf '\\033]0;%s %s\\007' '${mark}' ${quotedName}`;
+
 /** The terminal's argv. It titles the terminal "▶ name" and runs the steps, stopping at the first
  *  failure. Then it prints the result, titles the terminal "✔ name" or "✖ name", and waits for Enter
  *  before closing, so the output stays readable. Enter ends the terminal with `hc kill`, which closes
  *  the tab. Ctrl+C ends it at once and closes the tab. */
-export function argv(name, steps) {
-  const one = (s) => [
-    `cd ${quote(s.cwd)}`,
-    ...(s.envFile ? [`set -a`, `. ${quote(s.envFile)}`, `set +a`] : []),
-    ...s.env.map(([k, v]) => `export ${k}=${quote(v)}`),
-    s.line,
-  ].join(" && ");
+export function argv(name, steps, note = null) {
   const n = quote(name);
-  const title = (mark) => `printf '\\033]0;%s %s\\007' '${mark}' ${n}`;
+  const title = (mark) => titleLine(mark, n);
   const script = [
     title(MARK.running),
     `printf '\\033[1m▶ %s\\033[0m\\n' ${n}`,
-    `${steps.map((s) => `(${one(s)})`).join(" && ")}`,
+    ...(note ? [`printf '\\033[2m%s\\033[0m\\n' ${quote(note)}`] : []),
+    `${steps.map((s) => `(${stepLine(s)})`).join(" && ")}`,
     `status=$?`,
     `if [ "$status" -eq 0 ]; then ${title(MARK.done)}; printf '\\n\\033[32m✔ %s finished\\033[0m\\n' ${n};`,
     `else ${title(MARK.failed)}; printf '\\n\\033[31m✖ %s failed (exit %s)\\033[0m\\n' ${n} "$status"; fi`,
@@ -359,6 +521,41 @@ export function argv(name, steps) {
   ].join("\n");
   return ["sh", "-c", script];
 }
+
+/** A pane's argv in an item of several panes: as argv, titled with the pane's name, and it first
+ *  waits for the panes in `waits` to end. Each pane writes its exit status to a file named by its
+ *  index in `dir`, the run's own folder, so the waiting ones know. When one it waits for failed, it
+ *  doesn't run, as VS Code doesn't. Enter closes the pane; the last one closes the tab. */
+export function paneArgv(pane, index, id, total) {
+  const n = quote(pane.name);
+  const title = (mark) => titleLine(mark, n);
+  const d = `"$d"`;
+  const waits = pane.waits.map(String);
+  const script = [
+    `d="\${TMPDIR:-/tmp}/herdr-tasks/${runId(id)}"`,
+    `mkdir -p ${d}`,
+    title(MARK.running),
+    `printf '\\033[1m▶ %s\\033[0m  \\033[2m%s of %s\\033[0m\\n' ${n} ${index + 1} ${total}`,
+    ...(waits.length ? [
+      `printf '\\033[2mWaiting for %s to finish\\033[0m\\n' ${quote(pane.waitNames ?? `${waits.length} other panes`)}`,
+      `for f in ${waits.join(" ")}; do while [ ! -f "$d/$f" ]; do sleep 1; done; done`,
+      `bad=; for f in ${waits.join(" ")}; do [ "$(cat "$d/$f")" = 0 ] || bad=1; done`,
+    ] : [`bad=`]),
+    `if [ -n "$bad" ]; then printf '\\n\\033[31mNot run: a pane it waits for failed.\\033[0m\\n'; status=1;`,
+    `else ${pane.steps.map((s) => `(${stepLine(s)})`).join(" && ")}; status=$?; fi`,
+    `printf %s "$status" > "$d/${index}"`,
+    `if [ "$status" -eq 0 ]; then ${title(MARK.done)}; printf '\\n\\033[32m✔ %s finished\\033[0m\\n' ${n};`,
+    `else ${title(MARK.failed)}; printf '\\n\\033[31m✖ %s failed, exit %s\\033[0m\\n' ${n} "$status"; fi`,
+    `printf '\\033[2mPress Enter to close this pane.\\033[0m'`,
+    `read -r _`,
+    `if [ -n "$HC_TERMINAL_ID" ] && command -v hc >/dev/null 2>&1; then exec hc kill "$HC_TERMINAL_ID"; fi`,
+  ].join("\n");
+  return ["sh", "-c", script];
+}
+
+/** A run's id as it goes in a folder name: letters, digits, - and _ only. Its panes keep their exit
+ *  statuses in $TMPDIR/herdr-tasks/ID on the machine they run on. */
+export const runId = (id) => String(id).replace(/[^A-Za-z0-9_-]/g, "") || "run";
 
 /** The key a running item is kept under: machine, workspace folder, kind and name. */
 export const runKey = (machine, ws, item) => `${machine ?? ""}|${ws}|${item.kind}|${item.name}`;

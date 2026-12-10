@@ -1,7 +1,7 @@
 // Self-check for the tasks mod's pure helpers: node tasks/mods/tasks/test_logic.mjs
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { answersFor, argv, configSteps, envArgs, envNamesFor, inputsFor, parseEnv, stateOf, findArgs, fromVscode, fromWorkspace, items, parseJsonc, plan, quote, resolvePath, runKey, taskSteps, tooBigToSearch } from "./logic.mjs";
+import { MAX_PANES, paneArgv, runId, splits, tabState, taskPanes, answersFor, argv, configSteps, envArgs, envNamesFor, inputsFor, parseEnv, stateOf, findArgs, fromVscode, fromWorkspace, items, parseJsonc, plan, quote, resolvePath, runKey, taskSteps, tooBigToSearch } from "./logic.mjs";
 
 // JSON with comments and trailing commas; strings keep their slashes.
 assert.deepEqual(parseJsonc(`{ // a comment
@@ -167,5 +167,120 @@ const read = parseEnv(execFileSync("sh", envArgs(["HOME", "USERPROFILE"]), { env
 assert.deepEqual(read, { HOME: "/home/alex", USERPROFILE: "" });
 assert.equal(taskSteps("run-aws", { ...evCtx, env: read }).steps[0].line.includes("--volume '/home/alex/.aws:/root/.aws:ro'"), true);
 assert.deepEqual(parseEnv(""), {});
+
+// A configuration's args may be one string, as VS Code allows: it goes in as a command line.
+assert.equal(configSteps({ name: "S", type: "debugpy", module: "m", args: "--port 8000 ${workspaceFolder}", python: "/usr/bin/python3" }, ctx).steps[0].line,
+  "'/usr/bin/python3' -m 'm' --port 8000 /home/alex/acme");
+assert.equal(configSteps({ name: "S", type: "node", program: "a.js", runtimeArgs: "--inspect" }, ctx).steps[0].line, "'node' --inspect 'a.js'");
+
+// ---- several processes: one pane each ----
+const par = fromVscode("/home/alex/acme", {
+  tasks: [
+    { label: "api", type: "shell", command: "serve api", isBackground: true },
+    { label: "web", type: "shell", command: "serve web", isBackground: true },
+    { label: "worker", type: "shell", command: "run worker" },
+    { label: "jobs", type: "shell", command: "run jobs" },
+    { label: "gen", type: "shell", command: "make gen" },
+    { label: "all", dependsOn: ["api", "web"] },
+    { label: "all-explicit", dependsOn: ["api", "web", "worker"], dependsOrder: "parallel" },
+    { label: "in-order", dependsOn: ["gen", "worker"], dependsOrder: "sequence" },
+    { label: "then-check", dependsOn: ["gen", "worker"], command: "make check", type: "shell" },
+    { label: "one-dep", dependsOn: "gen", command: "make it", type: "shell" },
+    { label: "nested", dependsOn: ["all", "jobs"] },
+    { label: "via-one", dependsOn: "all" },
+    { label: "shared", dependsOn: ["gen", "then-check"] },
+    { label: "five", dependsOn: ["api", "web", "worker", "jobs", "gen"] },
+    { label: "bad", dependsOn: ["gen", "missing"] },
+  ],
+}, {
+  configurations: [
+    { name: "App", type: "node", program: "app.js", preLaunchTask: "all" },
+    { name: "Tool", type: "node", program: "tool.js", preLaunchTask: "gen" },
+    { name: "Box", type: "docker", request: "launch", preLaunchTask: "all" },
+  ],
+  compounds: [
+    { name: "Both", configurations: ["App", "Tool"] },
+    { name: "Prepared", configurations: ["Tool", { name: "Tool" }], preLaunchTask: "gen" },
+    { name: "Broken", configurations: ["Nope"] },
+  ],
+});
+const pctx = { ...par, os: "linux", home: null };
+const item = (kind, name) => items(par).find((i) => i.kind === kind && i.name === name);
+const shape = (p) => p.panes.map((x) => `${x.name}${x.waits.length ? `<${x.waits.join(",")}` : ""}${x.background ? "~" : ""}`);
+assert.deepEqual(items(par).filter((i) => i.kind === "compound").map((i) => i.name), ["Both", "Prepared", "Broken"]);
+
+// One process stays one pane, exactly as before: the steps in order, named after the item.
+const single = plan(item("task", "gen"), pctx);
+assert.deepEqual([single.panes.length, single.panes[0].name, single.note], [1, "gen", null]);
+assert.deepEqual(single.panes[0].steps, single.steps);
+assert.equal(plan(item("task", "one-dep"), pctx).panes.length, 1); // one dependency: in order, one pane
+assert.deepEqual(plan(item("task", "one-dep"), pctx).steps.map((x) => x.line), ["make gen", "make it"]);
+assert.equal(plan(item("task", "in-order"), pctx).panes.length, 1); // sequence: one pane, in order
+assert.deepEqual(plan(item("task", "in-order"), pctx).steps.map((x) => x.line), ["make gen", "run worker"]);
+
+// Parallel dependsOn, the default and the explicit kind: a pane per dependency.
+assert.deepEqual(shape(plan(item("task", "all"), pctx)), ["api~", "web~"]);
+assert.deepEqual(shape(plan(item("task", "all-explicit"), pctx)), ["api~", "web~", "worker"]);
+// The task's own command gets a pane that waits for the others.
+const then = plan(item("task", "then-check"), pctx);
+assert.deepEqual(shape(then), ["gen", "worker", "then-check<0,1"]);
+assert.equal(then.panes[2].waitNames, "gen, worker");
+// Nested dependencies follow the same rules, and a single dependency that splits keeps its panes.
+assert.deepEqual(shape(plan(item("task", "nested"), pctx)), ["api~", "web~", "jobs"]);
+assert.deepEqual(shape(plan(item("task", "via-one"), pctx)), ["api~", "web~"]);
+// Two dependencies may share one without counting as a loop.
+assert.deepEqual(shape(plan(item("task", "shared"), pctx)), ["gen", "gen", "worker", "then-check<1,2"]);
+assert.deepEqual(taskSteps("shared", pctx).steps.map((x) => x.line), ["make gen", "make gen", "run worker", "make check"]);
+// Background panes aren't waited for: VS Code waits for a ready signal the mod can't see.
+assert.deepEqual(taskPanes("all", pctx).done, []);
+assert.ok(plan(item("task", "bad"), pctx).unsupported.includes("missing"));
+
+// Past four panes: one pane, in order, and the note says so.
+assert.equal(MAX_PANES, 4);
+const five = plan(item("task", "five"), pctx);
+assert.equal(five.panes.length, 1);
+assert.deepEqual(five.steps.map((x) => x.line), ["serve api", "serve web", "run worker", "run jobs", "make gen"]);
+assert.match(five.note, /5 parts .* past 4 they run in one pane/);
+
+// Launch: a preLaunchTask that splits, then the program in a pane that waits for what isn't background.
+assert.deepEqual(shape(plan(item("config", "App"), pctx)), ["api~", "web~", "App"]);
+assert.equal(plan(item("config", "Tool"), pctx).panes.length, 1);
+assert.deepEqual(shape(plan(item("config", "Box"), pctx)), ["api~", "web~"]); // Docker: only its preLaunchTask
+// Compounds: each configuration in its own pane; a compound's preLaunchTask runs first.
+assert.deepEqual(shape(plan(item("compound", "Both"), pctx)), ["api~", "web~", "App", "Tool"]);
+assert.deepEqual(shape(plan(item("compound", "Prepared"), pctx)), ["gen", "Tool<0", "Tool<0"]);
+assert.match(plan(item("compound", "Broken"), pctx).unsupported, /no configuration called "Nope"/);
+
+// The splits: two side by side, three as one and two stacked, four as a grid.
+assert.deepEqual(splits(1), []);
+assert.deepEqual(splits(2), [{ from: 0, direction: "right" }]);
+assert.deepEqual(splits(3), [{ from: 0, direction: "right" }, { from: 1, direction: "down" }]);
+assert.deepEqual(splits(4), [{ from: 0, direction: "right" }, { from: 0, direction: "down" }, { from: 1, direction: "down" }]);
+
+// The item's state from its panes' titles.
+assert.equal(tabState([]), null);
+assert.equal(tabState(["▶ api", "✔ gen"]), "running");
+assert.equal(tabState(["▶ api", "✖ gen"]), "failed");
+assert.equal(tabState(["✔ api", "✔ gen"]), "done");
+assert.equal(tabState(["zsh", "✔ gen"]), "running"); // a title not ours yet counts as running
+
+// The pane scripts, run for real with harmless steps: a pane writes its status, a waiting pane runs
+// only once the ones it waits for ended well.
+assert.equal(runId("1700/ab;c"), "1700abc");
+const tmp = execFileSync("mktemp", ["-d"]).toString().trim();
+const runPane = (pane, index) => {
+  const [sh, c, script] = paneArgv(pane, index, "t1", 3);
+  const env = { ...process.env, TMPDIR: tmp }; delete env.HC_TERMINAL_ID;
+  return execFileSync(sh, [c, script], { input: "\n", env }).toString();
+};
+const step = (line) => ({ cwd: tmp, env: [], line });
+assert.match(runPane({ name: "ok", steps: [step("true")], waits: [] }, 0), /ok finished/);
+assert.match(runPane({ name: "no", steps: [step("false")], waits: [] }, 1), /no failed, exit 1/);
+assert.match(runPane({ name: "after", steps: [step("echo ran")], waits: [0], waitNames: "ok" }, 2), /Waiting for ok[\s\S]*ran[\s\S]*after finished/);
+const skipped = runPane({ name: "after", steps: [step("echo ran")], waits: [0, 1] }, 2);
+assert.match(skipped, /Not run: a pane it waits for failed/);
+assert.doesNotMatch(skipped, /\nran\n/);
+assert.equal(execFileSync("cat", [`${tmp}/herdr-tasks/t1/0`, `${tmp}/herdr-tasks/t1/1`]).toString(), "01");
+assert.match(paneArgv({ name: "x", steps: [], waits: [] }, 0, "t1", 2)[2], /exec hc kill "\$HC_TERMINAL_ID"/);
 
 console.log("ok");

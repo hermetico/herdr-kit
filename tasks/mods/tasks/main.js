@@ -2,16 +2,17 @@
 // In a status-bar block it shows a Run chip and a chip per running item with restart and stop.
 // Opened with { role: "list" } it is the popup that lists every item with a play button.
 // Each item runs as plain shell steps in a tab of its own; launch configurations run without a debugger.
+// An item whose dependencies run in parallel, or a compound, gets one pane per process in that tab.
 // An item with `${input:…}` asks for them first in the popup, starting from the answers given last.
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { closeOverlay, exec, focused, home, nextCommand, openOverlay, panes, props, readTextFile, run, setShared, shared, spaces, theme, window } from "herdr";
-import { answersFor, argv, baseName, envArgs, envNamesFor, findArgs, fromVscode, fromWorkspace, inputsFor, items, parentOf, parseEnv, parseJsonc, plan, runKey, stateOf, tooBigToSearch } from "./logic.mjs";
+import { paneArgv, splits, tabState, answersFor, argv, baseName, envArgs, envNamesFor, findArgs, fromVscode, fromWorkspace, inputsFor, items, parentOf, parseEnv, parseJsonc, plan, runKey, stateOf, tooBigToSearch } from "./logic.mjs";
 
 const ICON = "mods/tasks/icons";
-const RUNNING = "tasks.running"; // key -> { tab, space, name, ws }
-const PENDING = "tasks.pending"; // [{ key, name, ws, before: [tab ids], at }]
+const RUNNING = "tasks.running"; // key -> { tab, space, name, ws, and while it splits: todo, made, asked }
+const PENDING = "tasks.pending"; // [{ key, name, ws, before: [tab ids], at, todo }]
 const PICKS = "tasks.picks"; // machine|root -> the source file picked
 const ANSWERS = "tasks.answers"; // machine|workspace folder -> { input id: the answer given last }
 const ROW_H = 28;
@@ -28,6 +29,13 @@ function where() {
   const f = focused();
   const pane = f?.pane ? panes().find((p) => p.pane === f.pane) : null;
   return { dir: pane?.cwd || f?.cwd || space?.folder || null, machine: space?.machine ?? null };
+}
+
+// The play button's hover: how the item runs, in one pane or several, and past the cap why one.
+function playTip(p, asks) {
+  const how = p.panes.length > 1 ? `Run in a new tab, ${p.panes.length} panes side by side: ${p.panes.map((x) => x.name).join(", ")}` : "Run in a new tab";
+  const said = p.note ? `${how}. ${p.note[0].toUpperCase()}${p.note.slice(1)}.` : how;
+  return asks ? `Choose its inputs, then: ${said[0].toLowerCase()}${said.slice(1)}` : said;
 }
 
 const read = (path, on) => readTextFile(path, { on }).catch(() => null);
@@ -172,12 +180,12 @@ export default class Tasks extends View {
     return r ? allTabs().find((t) => t.id === r.tab) ?? null : null;
   }
 
-  // A run's state from its terminal title, which the script sets: running, done or failed.
+  // A run's state from its panes' terminal titles, which the scripts set: failed when any failed,
+  // running while any runs, else done.
   stateOfKey(key) {
     const tab = this.tabOf(key);
     if (!tab) return null;
-    const pane = panes().find((p) => p.tab === tab.id && p.terminal);
-    return stateOf(pane?.title) ?? "running";
+    return tabState(panes().filter((p) => p.tab === tab.id && p.terminal).map((p) => p.title)) ?? "running";
   }
 
   // Reads the ${env:NAME} values the item names on its machine first, as VS Code fills them in.
@@ -190,9 +198,15 @@ export default class Tasks extends View {
       if (p.unsupported) return;
       const key = runKey(machine, ctx.ws, item);
       const before = allTabs().map((t) => t.id);
-      run("tab.new", { name: item.name, folder: p.steps[0]?.cwd ?? ctx.ws, argv: argv(item.name, p.steps) });
+      // One pane as before; several: the first in the new tab, the others split from it once the
+      // bar has found the tab, each with its own script.
+      const n = p.panes.length;
+      const id = `${Date.now()}${Math.floor(Math.random() * 1e6)}`;
+      const first = n > 1 ? paneArgv(p.panes[0], 0, id, n) : argv(item.name, p.steps, p.note);
+      const todo = splits(n).map((sp, i) => ({ ...sp, argv: paneArgv(p.panes[i + 1], i + 1, id, n) }));
+      run("tab.new", { name: item.name, folder: p.panes[0].steps[0]?.cwd ?? ctx.ws, argv: first });
       const pending = (shared(PENDING) ?? []).filter((x) => x.key !== key);
-      setShared(PENDING, [...pending, { key, name: item.name, ws: ctx.ws, before, at: Date.now() }]);
+      setShared(PENDING, [...pending, { key, name: item.name, ws: ctx.ws, before, at: Date.now(), todo }]);
     };
     if (!names.length) return go({});
     cx.spawn(async () => {
@@ -223,11 +237,36 @@ export default class Tasks extends View {
     const left = [];
     for (const p of pending) {
       const tab = tabs.find((t) => !p.before.includes(t.id) && t.name === p.name);
-      if (tab) { runningNow[p.key] = { tab: tab.id, space: tab.space, name: p.name, ws: p.ws }; changed = true; }
-      else if (Date.now() - p.at < 20000) left.push(p);
+      if (tab) {
+        runningNow[p.key] = { tab: tab.id, space: tab.space, name: p.name, ws: p.ws, ...(p.todo?.length ? { todo: p.todo, made: [], asked: null } : {}) };
+        changed = true;
+      } else if (Date.now() - p.at < 20000) left.push(p);
+    }
+    for (const [key, r] of Object.entries(runningNow)) {
+      if (!r.todo?.length) continue;
+      const next = this.split(r);
+      if (next !== r) { runningNow[key] = next; changed = true; }
     }
     if (left.length !== pending.length) setShared(PENDING, left);
     if (changed) { setShared(RUNNING, runningNow); cx.notify(); }
+  }
+
+  // One step of splitting a new tab into its panes: pane.split doesn't say which pane it made, so
+  // one split at a time, and the new pane is the tab's pane that wasn't there before. `made` holds
+  // the panes by index, in the order splits() names them. A split that shows no pane in 10 s is
+  // given up with the rest, so a tab never waits for ever.
+  split(r) {
+    const live = panes().filter((p) => p.tab === r.tab).map((p) => p.pane);
+    if (!live.length) return r;
+    const made = r.made.length ? r.made : [live[0]];
+    if (r.asked) {
+      const fresh = live.find((p) => !made.includes(p));
+      if (fresh) return { ...r, made: [...made, fresh], todo: r.todo.slice(1), asked: null };
+      return Date.now() - r.asked < 10000 ? r : { ...r, todo: [], asked: null };
+    }
+    const sp = r.todo[0];
+    run("pane.split", { pane: made[sp.from], direction: sp.direction, argv: sp.argv });
+    return { ...r, made, asked: Date.now() };
   }
 
   show(key) {
@@ -298,7 +337,7 @@ export default class Tasks extends View {
       .when(Boolean(state), (el) => el
         .child(this.icon(`lre-${i}`, "rotate", state === "running" ? "Restart" : "Run again", t.ansi2, (cx) => this.restart(key, item, cx), t))
         .child(this.icon(`lst-${i}`, "square", state === "running" ? "Stop (closes its tab)" : "Close its tab", t.ansi1, () => this.stop(key), t)))
-      .when(!state && !bad, (el) => el.child(this.icon(`go-${i}`, "play", inputsFor(item, this.ctx()).length ? "Choose its inputs, then run" : "Run in a new tab", t.ansi2, (cx) => this.play(item, cx), t)));
+      .when(!state && !bad, (el) => el.child(this.icon(`go-${i}`, "play", playTip(p, inputsFor(item, this.ctx()).length > 0), t.ansi2, (cx) => this.play(item, cx), t)));
   }
 
   list(t) {
