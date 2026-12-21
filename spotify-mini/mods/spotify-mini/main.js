@@ -28,7 +28,9 @@ const FRONT_MS = 3000;
 const BACK_MS = 15000;
 const SEEK_STEPS = 1000;
 
-const supported = () => window()?.platform === "macos";
+// Spotify is driven through AppleScript, so only on macOS. Herdr can start a mod before its window
+// exists, and then the platform is unknown: the player starts anyway and reads once it is known.
+const elsewhere = () => { const p = window()?.platform; return p != null && p !== "macos"; };
 // The player draws in the terminal font, like a TUI. Herdr's default when settings name none.
 const mono = () => String(settings()?.font || "JetBrains Mono");
 const isExpanded = () => shared(EXPANDED) === true;
@@ -47,7 +49,7 @@ export default class SpotifyMini extends View {
     this.sizes = {}; // scrolling name -> { box, text } widths
     this.pans = {}; // scrolling name -> { phase: 0 or 1, at }
     this.dragging = false;
-    if (checking() || !supported()) return;
+    if (checking() || elsewhere()) return;
     if (this.mode === "player") this.sliders();
     this.read(cx);
     // Every 3 s while Herdr is in front, every 15 s behind other windows, and not at all while
@@ -78,7 +80,7 @@ export default class SpotifyMini extends View {
   }
 
   read(cx) {
-    if (this.busy) return;
+    if (this.busy || elsewhere()) return;
     this.busy = true;
     cx.spawn(async (cx) => {
       try {
