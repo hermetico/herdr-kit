@@ -38,7 +38,9 @@ const settings = () => settingsOf(shared(SETTINGS));
 const awsConfig = () => readTextFile(`${home()}/.aws/config`).catch(() => null);
 
 export default class AwsLogin extends View {
-  init(p, cx) {
+  init(_props, cx) {
+    // Read through props(), as the other kit mods do: a popup's role did not arrive in init's argument.
+    const p = props();
     this.role = p?.role ?? (p?.overlay ? "settings" : "bar");
     if (this.role === "settings") return this.initSettings(cx);
     if (this.role !== "bar") return;
