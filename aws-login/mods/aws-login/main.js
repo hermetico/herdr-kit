@@ -12,6 +12,7 @@ import {
   caState, expandHome, fmtLeft, lastLine, loginArgs, parseExpiry, parseMtime, pickLogin, runAddress,
   settingsOf, sha1Hex, sinceAfter, ssoLogins, ssoState, LOGIN_SCRIPT,
 } from "./logic.mjs";
+const ICON = "mods/aws-login/icons";
 
 const SETTINGS = "aws-login.settings"; // what the settings popup saves; lives in Herdr's shared state
 const SINCE = "aws-login.since"; // { key, at }: when the shown login began, as far as the mod saw
@@ -247,9 +248,9 @@ export default class AwsLogin extends View {
     // Drawn like the other status-bar blocks: chrome, a top border, and a divider on its left.
     return h_flex().size_full().items_center().justify_center().gap(2).px(4).text_size(11.8)
       .bg(t.chrome).border_t(1).border_l(1).border_color(t.border)
-      .child(chip(t, "aws-login-sso", "SSO", logging ? "busy" : this.login ? sso.state : "unknown", fmtLeft(sso.left), `${ssoTip} Right-click for settings.`,
+      .child(chip(t, "aws-login-sso", "aws", logging ? "busy" : this.login ? sso.state : "unknown", fmtLeft(sso.left), `${ssoTip} Right-click for settings.`,
         (cx) => this.startLogin(cx)))
-      .child(chip(t, "aws-login-ca", "CA", this.fetching ? "busy" : s.after ? ca.state : "unknown", fmtLeft(ca.left), `${caTip} Right-click for settings.`,
+      .child(chip(t, "aws-login-ca", "pip", this.fetching ? "busy" : s.after ? ca.state : "unknown", fmtLeft(ca.left), `${caTip} Right-click for settings.`,
         (cx) => this.fetchToken(cx)));
   }
 
@@ -291,7 +292,7 @@ export default class AwsLogin extends View {
         .on_click((_e, cx) => { f.session = l.name; cx.notify(); })
         .child(div().flex_1().min_w(0).truncate().text_color(on ? t.foreground : t.muted).child(l.name))
         .child(div().text_size(10.5).text_color(t.dim).child(l.kind === "profile" ? "profile" : "session"))
-        .child(div().w(12).flex_none().when(on, (e) => e.child(svg("mods/aws-login/check.svg").size(12).text_color(t.accent))));
+        .child(div().w(12).flex_none().when(on, (e) => e.child(svg(`${ICON}/check.svg`).size(12).text_color(t.accent))));
     };
     const button = (id, text, solid, onClick) => div().id(id).h(26).px(12).flex().items_center().rounded(6).cursor_pointer()
       .bg(solid ? t.solid : t.raised).text_color(solid ? t.solid_foreground : t.foreground)
@@ -311,7 +312,7 @@ export default class AwsLogin extends View {
       .child(h_flex().id("aws-login-auto").gap(8).items_center().cursor_pointer()
         .on_click((_e, cx) => { f.autoAfter = !f.autoAfter; cx.notify(); })
         .child(div().size(14).flex_none().rounded(3).border_1().border_color(t.input).flex().items_center().justify_center()
-          .when(f.autoAfter, (e) => e.bg(t.accent).child(svg("mods/aws-login/check.svg").size(10).text_color(t.accent_foreground))))
+          .when(f.autoAfter, (e) => e.bg(t.accent).child(svg(`${ICON}/check.svg`).size(10).text_color(t.accent_foreground))))
         .child(div().text_color(t.muted).child("Fetch a token after each login")))
       .child(div().flex_1())
       .child(h_flex().gap(8).justify_end()
@@ -320,8 +321,8 @@ export default class AwsLogin extends View {
   }
 }
 
-// A status light with its name and the time left: a dot in the state's color, then the label.
-function chip(t, id, label, state, left, tip, onClick) {
+// A status light with its icon and the time left: a dot in the state's color, then the icon.
+function chip(t, id, icon, state, left, tip, onClick) {
   const color = { on: t.done, soon: t.working, off: t.blocked, busy: t.working }[state] ?? t.dim;
   const dot = div().size(6).flex_none().rounded(3).bg(color).when(state === "busy", (e) => e.loop("opacity", { from: 0.3, to: 1, period: 900 }));
   return h_flex().id(id).h(22).px(6).gap(5).flex_none().items_center().rounded(5).cursor_pointer()
@@ -330,7 +331,7 @@ function chip(t, id, label, state, left, tip, onClick) {
     .on_click((_e, cx) => onClick(cx))
     .on_mouse_down("right", () => openSettings())
     .child(dot)
-    .child(div().flex_none().child(label))
+    .child(svg(`${ICON}/${icon}.svg`).size(14).flex_none())
     .when(Boolean(left), (e) => e.child(div().flex_none().text_color(t.dim).child(left)));
 }
 

@@ -8,7 +8,8 @@ terminal, once SSO is active. It never reads a token.
 ## What you see
 
 - A status-bar block on `chrome` with a 1px `border` line on top and on its left, 11.8px text. It holds
-  two chips, `SSO` and `CA`, each a 6px dot, its name in `muted` and the time left in `dim`, such
+  two chips, a cloud for SSO and a package for CodeArtifact, each a 6px dot, its 14px icon in `muted`
+  and the time left in `dim`, such
   as "5h" or "40m". Hover tints a chip `hover` and its text `foreground`.
 - The dot is `done` while signed in or fresh, `working` with less than an hour left, `blocked` once
   signed out or expired, and `dim` when there is nothing to show yet. It pulses in `working` while a
@@ -55,7 +56,7 @@ name of a shell function of yours that fetches the token and writes the file.
 
 ## Built from
 
-- `mods/aws-login/`: `main.js`, `logic.mjs` with its `test_logic.mjs`, `check.svg`, and `mod.json`
+- `mods/aws-login/`: `main.js`, `logic.mjs` with its `test_logic.mjs`, `icons/` with `aws.svg`, `pip.svg` and `check.svg` drawn after Lucide, and `mod.json`
   `{ "place": "none", "title": "AWS login" }` with three palette entries: "AWS: log in to SSO",
   "AWS: fetch a CodeArtifact token" and "AWS login settings".
 - Placed in the layout's status row:
