@@ -1,0 +1,28 @@
+{
+  "place": "none",
+  "title": "AWS login",
+  "overlay": {
+    "width": 340,
+    "height": 470
+  },
+  "palette": [
+    {
+      "title": "AWS: log in to SSO",
+      "command": "aws-login.sso",
+      "words": "aws sso login device code session"
+    },
+    {
+      "title": "AWS: fetch a CodeArtifact token",
+      "command": "aws-login.codeartifact",
+      "words": "aws codeartifact pip uv token"
+    },
+    {
+      "title": "AWS login settings",
+      "command": "mod.open",
+      "args": {
+        "name": "aws-login"
+      },
+      "words": "aws sso codeartifact settings"
+    }
+  ]
+}
